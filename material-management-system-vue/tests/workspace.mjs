@@ -33,11 +33,13 @@ async function run(role,width){
      return route.fulfill({body:file,contentType:path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html'})
    }
    if(path.startsWith('/api/flow/')){
+     const report={goal:'核查库存',answer:'库存不足',steps:1,mode:'offline',modelCalls:0,status:'needs_review',stopReason:'step_budget',review:'请补充制度',trace:[{agent:'inventory',action:'availability',source:'tenant',observation:'余量为零'}],evidence:[{id:'E1',tool:'availability',content:'零库存'}]}
+     if(path.endsWith('/plan'))return route.fulfill({json:report})
      const fixtures={
        tenants:[{id:1,name:'研发团队',role:manager?'ADMIN':'MEMBER',userId:account.id}],
        workflows:[{id:'support',name:'设备报修',version:1,nodes:[{id:'a',tool:'policy',after:[]}]}],
        documents:[{id:3,title:'测试记录',body:'设备管理制度',status:'PENDING',type:'TICKET'}],
-       runs:[{id:12,message:'现场报修',steps:[{tool:'policy',result:'已查验'}],status:studioConfirms?'CONFIRMED':'WAITING_CONFIRMATION',orderId:studioConfirms?52:null,draft:{title:'测试草稿'}}]
+       runs:[{id:13,message:"调查",investigation:report,status:"NEEDS_REVIEW"},{id:12,message:'现场报修',steps:[{tool:'policy',result:'已查验'}],status:studioConfirms?'CONFIRMED':'WAITING_CONFIRMATION',orderId:studioConfirms?52:null,draft:{title:'测试草稿'}}]
      }
      if(path.endsWith('/runs')&&req.method()==='POST'){
        const input=req.postDataJSON()
@@ -45,7 +47,7 @@ async function run(role,width){
        assert.equal(input.message,'设备故障')
        assert.ok(input.requestKey)
        started=true
-       return route.fulfill({json:fixtures.runs[0]})
+       return route.fulfill({json:fixtures.runs[1]})
      }
      if(path.endsWith('/runs/12/confirm')){
        studioConfirms++
@@ -196,6 +198,21 @@ async function run(role,width){
  await button('确认创建单据').click()
  await page.getByText('查看业务单据 #52',{exact:false}).waitFor()
  assert.equal(studioConfirms,1)
+ await fits()
+ await page.getByLabel('运行记录').selectOption({index:0})
+ await page.getByText(/已跳过草稿生成/).waitFor()
+ assert.equal(await button('确认创建单据').count(),0)
+ await page.getByText(/执行轨迹/).click()
+ await page.getByText('余量为零').waitFor()
+ await page.locator('.research > summary').click()
+ await page.getByLabel('调查目标').fill('核查库存')
+ await button('开始调查').click()
+ await page.getByTestId('plan-result').getByText(/查看证据/).click()
+ await page.getByTestId('plan-result').getByText(/零库存/).waitFor()
+ if(manager){
+   await button('＋多智能体调查').click()
+   assert.ok(await button('＋多智能体调查').isDisabled())
+ }
  await fits()
  await navigate('团队知识库')
  await page.getByText('设备管理制度',{exact:true}).waitFor()

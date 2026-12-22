@@ -41,6 +41,7 @@ export interface UserProfile {
 
 export const useUserStore = defineStore('user', {
   state: () => ({
+    legacyAccess: null as boolean | null,
     user: (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user') as string) : null) as User | null,
     users: [] as User[],
   }),
@@ -53,6 +54,12 @@ export const useUserStore = defineStore('user', {
       } else {
         localStorage.removeItem('user');
       }
+    },
+
+    async checkLegacyAccess() {
+      const {data} = await axios.get('/flow/tenants');
+      this.legacyAccess = data.some((team: {id:number}) => team.id === 1);
+      return this.legacyAccess;
     },
 
     async login(username: string, password: string) {
@@ -118,6 +125,7 @@ export const useUserStore = defineStore('user', {
     },
 
     logout() {
+      this.legacyAccess = null;
       this.user = null;
       localStorage.removeItem('token');
       localStorage.removeItem('user');

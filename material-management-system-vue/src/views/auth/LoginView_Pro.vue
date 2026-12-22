@@ -2,7 +2,6 @@
 import { useProjectStore } from '@/stores/project/project'
 const projectStore = useProjectStore()
 import {ref} from 'vue'
-import api from '@/plugins/axios'
 import {useRouter} from 'vue-router'
 import {useUserStore} from '@/stores/user'
 import {Box,User,Lock} from '@element-plus/icons-vue'
@@ -15,9 +14,9 @@ async function login(){
  try{
    const result=await account.login(username.value,password.value)
    if(!result.data?.token) throw Error(result.message || '登录失败')
-   const teams=(await api.get('/flow/tenants')).data
+   const legacy=await account.checkLegacyAccess()
    sessionStorage.removeItem('flowTeam')
-   await router.replace(teams.some(t=>t.id===1)?'/dashboard':'/flow')
+   await router.replace(legacy?'/dashboard':'/flow')
  }catch(e){error.value=e.response?.data?.message || e.message}
  finally{busy.value=false}
 }

@@ -28,6 +28,7 @@ class PlanningLoopTest {
         var result=new PlanningLoop(model,7).run("库存",5,t->"zero");
         assertEquals(2,result.steps());
         assertEquals(4,result.modelCalls());
+        assertEquals(20,result.tokens());
         assertEquals("needs_review",result.status());
     }
     @Test void incompleteAtBudget() throws Exception {
@@ -52,7 +53,7 @@ class PlanningLoopTest {
             Thread.sleep(100);
             return new ModelGateway.Selection(inv.<List<String>>getArgument(2).getFirst(),"offline","rules",0);
         });
-        var api=new PlanningController(user,flow,null,db,new ObjectMapper(),model);
+        var api=new PlanningController(user,flow,new SpecialistTools(flow,null),db,new ObjectMapper(),model);
         var req=new PlanningController.Request("库存",1,"abc");
         try(var pool=Executors.newFixedThreadPool(2)){
             var first=pool.submit(()->api.plan(1,req));
@@ -64,5 +65,27 @@ class PlanningLoopTest {
         db.update("insert into fm_definition values(1,'kb','doc',1)");
         assertTrue(api.history(1).isEmpty());
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->api.plan(1,req));
+    }
+    @Test void fallbackAndDeadlineRequireReview() throws Exception {
+        var model=mock(ModelGateway.class);
+        when(model.choose(eq(7L),anyString(),anyList())).thenReturn(
+            new ModelGateway.Selection("orders","openai","test",5),
+            new ModelGateway.Selection("approve","fallback","test",0));
+        assertEquals("needs_review",new PlanningLoop(model,7).run("未知目标",1,t->"1").status());
+        var expired=new PlanningLoop(model,7,0).run("库存",1,t->"1");
+        assertEquals("needs_review",expired.status());
+        assertEquals("time_budget",expired.stopReason());
+        assertEquals(0,expired.steps());
+    }
+
+    @Test void policyRequiresLiveMembership(){
+        var flow=mock(FlowService.class);
+        var search=mock(TenantSearch.class);
+        var tools=new SpecialistTools(flow,search);
+        when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","MEMBER")));
+        tools.observe("policy",7,1,"制度");
+        verify(search).find(1,"制度",false);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->tools.observe("policy",7,2,"制度"));
+        verifyNoMoreInteractions(search);
     }
 }

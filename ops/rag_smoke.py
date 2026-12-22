@@ -18,7 +18,7 @@ def server():
     code = """
 import search, tenant_index
 search.index()
-tenant_index.init()
+tenant_index.init(len(search.encode("维度")) if search.ENCODER else search.DIM)
 s=search.ThreadingHTTPServer(('127.0.0.1',0),search.Handler)
 print(s.server_port,flush=True)
 s.serve_forever()
@@ -78,10 +78,17 @@ def cleanup():
 
 with tempfile.TemporaryDirectory() as tmp, cleanup():
     os.environ["FLOW_INDEX_PATH"] = str(Path(tmp)/"test.sqlite3")
+    pg = bool(os.getenv("KNOWLEDGE_DSN"))
+    if pg:
+        os.environ["FLOW_HNSW_MIN_DOCS"] = "1"
+        # Favor the ANN plan even on the tiny CI fixture.
+        os.environ["PGOPTIONS"] = os.getenv("PGOPTIONS","") + " -c enable_sort=off -c enable_seqscan=off -c jit=off"
     with server() as post:
         assert lookup(A,1) == {"missing":["a"]}
         write(A,1)
         assert lookup(A,1)["hits"]
+        if pg:
+            assert lookup(A,1)["retrieval"] == "fallback"
         assert lookup(A,2) == {"missing":["a"]}
         write(A,2,True)
         write(B,2)
@@ -95,12 +102,25 @@ with tempfile.TemporaryDirectory() as tmp, cleanup():
         assert lookup(A,3,True)["hits"] == []
         revisions = {}
         for i in range(100):
-            write(B+1,1,uid=str(i))
+            write(B+1,1,private=pg and i<10,uid=str(i))
             revisions[str(i)] = 1
         times = []
         for i in range(25):
             start = time.perf_counter()
-            hits = post("search",tenant=B+1,revisions=revisions,query="门禁规则")["hits"]
+            result = post("search",tenant=B+1,revisions=revisions,query="门禁规则")
+            hits = result["hits"]
             times.append((time.perf_counter()-start)*1000)
             assert len(hits)==5
+            if pg:
+                assert result["retrieval"] == "ann"
+                assert all(int(h["id"].split("@")[0])>=10 and str(B+1) in h["text"] for h in hits)
+        if pg:
+            import psycopg
+            with psycopg.connect(os.environ["KNOWLEDGE_DSN"]) as db:
+                dim, vec = db.execute("SELECT vector_dims(embedding),embedding::text FROM fm_kb_chunk WHERE tenant=%s LIMIT 1",(B+1,)).fetchone()
+                plan = db.execute(f"""EXPLAIN SELECT payload,embedding::vector({dim}) <=> %s::vector AS distance
+                    FROM fm_kb_chunk WHERE tenant=%s AND NOT restricted AND vector_dims(embedding)={dim}
+                    ORDER BY distance LIMIT 64""",(vec,B+1)).fetchall()
+                assert f"fm_kb_hnsw_{dim}" in str(plan), plan
+                print("HNSW plan and filtered fallback OK")
         print("RAG OK, 100 documents / 25 HTTP searches, p95 %.1f ms" % sorted(times)[23])

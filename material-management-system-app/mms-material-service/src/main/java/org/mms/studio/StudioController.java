@@ -29,7 +29,8 @@ public class StudioController {
     private final MeterRegistry metrics;
     private final TenantSearch search;
     private final StudioQueue queue;
-    private static final Set<String> TOOLS=Set.of("policy","availability","orders","diagnose","draft");
+    private final SpecialistTools specialists;
+    private static final Set<String> TOOLS=Set.of("policy","availability","orders","diagnose","draft","investigate");
     private static final Map<String,String> TEMPLATES=Map.of("support","设备报修与服务台","purchase","采购缺口分析","analysis","运营概览");
     record Node(String id,String tool,List<String> after){}
     private static void require(boolean ok,String message){
@@ -43,6 +44,7 @@ public class StudioController {
                 n.tool()!=null && TOOLS.contains(n.tool()) && n.after()!=null && n.after().size()<=12 &&
                 pending.putIfAbsent(n.id(),n)==null,"节点无效或重复");
         }
+        require(nodes.stream().filter(n->"investigate".equals(n.tool())).count()<=1,"每个工作流最多一次多智能体调查");
         List<Node> ordered=new ArrayList<>();
         Set<String> done=new HashSet<>();
         while(!pending.isEmpty()){
@@ -136,7 +138,10 @@ public class StudioController {
     @GetMapping("/search")
     public List<Map<String,Object>> query(@PathVariable("tenant") long t,@RequestParam("q") String q){
         require(!q.isBlank() && q.length()<=1000,"请检查检索内容");
-        return search.find(t,q,admin(t));
+        String expected=scope(t);
+        var hits=search.find(t,q,expected.startsWith("ADMIN:"));
+        if(!scope(t).equals(expected))throw new ResponseStatusException(CONFLICT,"检索范围已改变，请重试");
+        return hits;
     }
     @GetMapping("/workflows")
     public List<Map<String,Object>> workflows(@PathVariable("tenant") long t){
@@ -265,7 +270,7 @@ public class StudioController {
         steps.forEach(step->done.add(step.get("node").toString()));
         while(done.size()<graph.size()){
             if(!scope(t,actor).equals(result.get("scope")))throw new ResponseStatusException(FORBIDDEN);
-            if(System.nanoTime()-begin>30_000_000_000L)throw new ResponseStatusException(GATEWAY_TIMEOUT);
+            if(System.nanoTime()-begin>120_000_000_000L)throw new ResponseStatusException(GATEWAY_TIMEOUT);
             var ready=graph.stream().filter(n->!done.contains(n.id()) && done.containsAll(n.after()) &&
                 (!"draft".equals(n.tool()) || done.size()==graph.size()-1)).toList();
             if(ready.isEmpty())throw new IllegalStateException();
@@ -288,13 +293,20 @@ public class StudioController {
                         case "orders" -> state.orders=step.state().orders;
                         case "diagnose" -> state.kind=step.state().kind;
                     }
+                    long tokens=((Number)result.get("tokens")).longValue();
                     result.putAll(step.updates());
+                    if(step.updates().get("tokens") instanceof Number count)result.put("tokens",tokens+count.longValue());
                     steps.add(Map.of("node",node.id(),"tool",node.tool(),"result",step.answer(),
                         "durationMs",step.millis(),"wave",state.wave,"attempt",job==null?1L:job.epoch()));
                     done.add(node.id());
                 }
             }
             result.put("durationMs",(System.nanoTime()-begin)/1000000);
+            if(Boolean.TRUE.equals(result.get("reviewRequired"))){
+                result.put("status","NEEDS_REVIEW");
+                if(job!=null)queue.save(job,encode(result),encode(state),StudioQueue.Outcome.DONE);
+                return;
+            }
             boolean finished=done.size()==graph.size();
             if(finished)result.put("status",result.containsKey("draft")?"WAITING_CONFIRMATION":"COMPLETED");
             if(job!=null && !queue.save(job,encode(result),encode(state),
@@ -308,6 +320,22 @@ public class StudioController {
             long tick=System.nanoTime();
             String answer;
             switch(node.tool()){
+                case "investigate" -> {
+                    try{
+                        var report=new PlanningLoop(models,actor).run(message,4,
+                            tool->specialists.observe(tool,actor,t,message));
+                        result.put("investigation",report);
+                        result.put("reviewRequired",!"approved".equals(report.status()));
+                        result.put("tokens",report.tokens());
+                        result.put("mode",report.mode());
+                        answer=report.review();
+                    }catch(InterruptedException interrupted){
+                        Thread.currentThread().interrupt();
+                        throw new ResponseStatusException(SERVICE_UNAVAILABLE);
+                    }catch(IllegalArgumentException invalid){
+                        throw new ResponseStatusException(BAD_REQUEST,"请检查调查目标");
+                    }
+                }
                 case "policy" -> {
                     var hits=search.find(t,message,scope(t,actor).startsWith("ADMIN:"));
                     answer=hits.isEmpty()?"未检索到足够的制度依据，请向管理员核实":hits.stream().limit(2)

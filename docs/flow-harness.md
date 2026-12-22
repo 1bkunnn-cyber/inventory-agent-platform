@@ -26,8 +26,8 @@ execute 校验参数并返回证据，observe 根据结果追加只读调用。�
 
 仅合成环境启用 MMS_AI_SYNTHETIC=true。MMS_AI_URL、MMS_AI_MODEL、MMS_AI_KEY 指定主服务，
 MMS_AI_BACKUP_URL、MMS_AI_BACKUP_MODEL、MMS_AI_BACKUP_KEY 指定备用服务。URL 使用完整的
-OpenAI 兼容聊天端点，允许 HTTPS 或回环 HTTP。默认每实例每用户每分钟 120 次请求，可设置 MMS_AI_RPM；
-备用调用也消耗额度，进程重启重置。供应商异常或非法选择会尝试备用，再回到本地规则。
+OpenAI 兼容聊天端点，允许 HTTPS 或回环 HTTP。默认每用户每分钟 120 次请求，可设置 MMS_AI_RPM。
+备用调用也消耗额度，MySQL 按数据库时间记录所有副本共享的分钟额度，重启实例保留计数。供应商异常或非法选择会尝试备用，再回到本地规则。
 ModelGateway.choose 使用 JSON Schema 从已授权动作中选择一个，离线或失败时取首项，调用方应提供安全默认值，
 并在执行前独立完成鉴权与确认。供应商会收到问题和候选数据。
 

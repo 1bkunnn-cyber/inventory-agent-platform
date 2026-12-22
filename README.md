@@ -2,11 +2,13 @@
 
 [![持续集成](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml)
 
-FlowMind 将资源领用、会议室预约、采购和服务工单放入同一套租户权限、单据和事件机制。Studio 支持发布、回滚工作流，按当前身份检索制度、查看业务证据并生成待确认草稿。模型只能建议操作类型，服务端负责校验和执行。
+FlowMind 将资源领用、会议室预约、采购和服务工单放入同一套租户权限、单据和事件机制。Studio 支持发布、回滚工作流，按当前身份检索制度、查看业务证据并生成待确认草稿。规划器按观测分派库存、运营和知识查询，复核结果控制是否继续生成草稿。异步任务由多个实例竞争领取，可从检查点恢复。
 
 [演示与验收](docs/flowmind/acceptance.md) · [架构决策](docs/flowmind/design.md) · [业务与并发](docs/flow-domain.md) · [Agent 与 Harness](docs/flow-harness.md) · [前端操作](docs/flow-web.md)
 
-## 原有库存模块
+[多智能体规划](docs/planning.md) · [分布式工作流](docs/flowmind/workers.md) · [租户知识索引](docs/tenant-rag.md) · [租户库存与迁移](docs/flowmind/v12.md)
+
+## 示范中心库存模块
 
 平台覆盖物资领用、审批出库、库存对账和低库存告警。员工可以通过对话查询库存、查阅操作手册并生成领用草稿。主管可以追查账差、查看流水证据和补货建议。提交申请需要本人确认，审批通过后才扣减库存。
 

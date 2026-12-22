@@ -67,6 +67,17 @@ run = finish(uid)
 assert run['status'] == 'COMPLETED' and run['worker'] and run['attempt'] == 1
 assert [s['wave'] for s in run['steps']] == [1, 1, 1, 2]
 
+# Missing policy evidence must block every downstream draft, including after replay.
+investigate = dict(id="research",tool="investigate",after=[])
+draft = dict(id="submit",tool="draft",after=["research"])
+review_flow = call(f"studio/{tenant}/workflows",dict(name="Evidence gate",nodes=[investigate,draft]))
+check = call(api+"?async=true",dict(requestKey=uuid4().hex,workflowId=review_flow["id"],message="核对报销制度"))
+review = finish(check["id"])
+assert review["status"] == "NEEDS_REVIEW" and "draft" not in review, review
+assert review["investigation"]["trace"][-1]["agent"] == "reviewer"
+assert len(review["steps"]) == 1 and review["steps"][0]["tool"] == "investigate"
+assert call(f"{tenant}/documents")==[]
+
 # Seed a separate abandoned job after one committed policy step.
 other = str(uuid4())
 dead = str(uuid4())

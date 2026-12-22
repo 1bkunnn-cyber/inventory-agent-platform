@@ -66,6 +66,9 @@ router.beforeEach(async (to, from, next) => {
     return next('/login');
   }
 
+  if (userStore.legacyAccess === null) await userStore.checkLegacyAccess().catch(() => false);
+  if (!userStore.legacyAccess && !['/flow','/studio','/knowledge','/personal-center'].includes(to.path)) return next('/flow');
+
   if (to.path === '/permission-manage' && userRole !== 'MANAGER') return next('/dashboard');
   if (['/flow','/studio','/knowledge','/assistant'].includes(to.path)) return next();
   if (['/dashboard','/application-manage','/material-inbound-manage','/material-outbound-manage','/personal-center'].includes(to.path)) return next();

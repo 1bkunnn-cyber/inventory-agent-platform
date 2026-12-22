@@ -9,7 +9,6 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DuplicateKeyException;
 import java.util.*;
-import java.util.stream.Collectors;
 import java.security.MessageDigest;
 import static org.springframework.http.HttpStatus.*;
 import org.mms.studio.PlanningLoop.Result;
@@ -20,7 +19,7 @@ import org.mms.studio.PlanningLoop.Result;
 public class PlanningController {
     private final CurrentUser user;
     private final FlowService flow;
-    private final StudioController studio;
+    private final SpecialistTools tools;
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final ModelGateway models;
@@ -84,7 +83,7 @@ public class PlanningController {
             }
         }
         try{
-            Result result=new PlanningLoop(models,actor).run(req.goal(),req.maxSteps(),tool->observe(tool,actor,t,req.goal()));
+            Result result=new PlanningLoop(models,actor).run(req.goal(),req.maxSteps(),tool->tools.observe(tool,actor,t,req.goal()));
             revalidate(t,actor,scope);
             if(db.update("UPDATE fm_plan SET payload=? WHERE tenant_id=? AND actor=? AND request_key=? AND owner_id=? AND lease_ms>? AND payload IS NULL",
                 json.writeValueAsString(result),t,actor,req.requestKey(),owner,System.currentTimeMillis())!=1)
@@ -102,30 +101,4 @@ public class PlanningController {
         if(!scope(t,actor).equals(expected))throw new ResponseStatusException(CONFLICT,"可见范围发生变化");
     }
 
-    private static long free(Map<String,Object> r){
-        return ((Number)r.get("total")).longValue()-((Number)r.get("reserved")).longValue();
-    }
-    private String observe(String tool,long actor,long t,String goal){
-        if(tool.equals("policy")){
-            var hits=studio.query(t,goal);
-            if(hits.isEmpty())return "";
-            var hit=hits.getFirst();
-            return clip(hit.get("source")+" · "+hit.get("text"));
-        }
-        if(tool.equals("orders") || tool.equals("overdue")){
-            var orders=flow.documents(actor,t);
-            if(tool.equals("overdue"))return "逾期单据 "+orders.stream().filter(o->Boolean.TRUE.equals(o.get("overdue"))).count()+" 件";
-            return clip("可见单据 "+orders.size()+" 件 "+orders.stream().collect(Collectors.groupingBy(o->String.valueOf(o.get("status")),Collectors.counting())));
-        }
-        boolean rooms=tool.equals("rooms");
-        var rows=flow.resources(actor,t).stream().filter(r->rooms=="ROOM".equals(r.get("kind")))
-            .filter(r->!tool.equals("shortages") || free(r)<=0)
-            .sorted(Comparator.comparing(r->!goal.contains(String.valueOf(r.get("name"))))).toList();
-        String label=rooms?"会议室（需另核时段）":tool.equals("shortages")?"无可用库存":"库存";
-        return clip(label+"共 "+rows.size()+" 项 "+rows.stream().limit(6)
-            .map(r->r.get("name")+" #"+r.get("id")+(rooms?"":" 可用 "+free(r))).collect(Collectors.joining("，")));
-    }
-    private static String clip(String s){
-        return s.length()>420?s.substring(0,419)+"…":s;
-    }
 }

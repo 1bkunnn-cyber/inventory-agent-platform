@@ -98,6 +98,7 @@ services:
     build: ./ai/knowledge
     environment:
       KB_BIND: 0.0.0.0
+      FLOW_HNSW_MIN_DOCS: ${FLOW_HNSW_MIN_DOCS:-0}
       KNOWLEDGE_DSN: "host=vector dbname=mms_kb user=kb"
       PGPASSWORD: ${MMS_KB_PASSWORD}
     depends_on:

@@ -4,6 +4,8 @@ import {useRoute} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import api from '@/plugins/axios'
 import {statuses,timestamp} from '@/plugins/assistant'
+import InvestigationReport from './InvestigationReport.vue'
+const investigating=ref(false)
 const ledger=ref(), plan=ref(), goal=ref(''), budget=ref(4), planKey=ref()
 watch([goal,budget],()=>planKey.value=null)
 function archive(x){
@@ -16,12 +18,16 @@ function archive(x){
 }
 function investigate(){
  guard(async()=>{
+   investigating.value=true
+   plan.value=null
+   try{
    planKey.value ||= key()
    const {data:result}=await api.post('/flow/studio/'+tenant.value.id+'/plan',
     {goal:goal.value,maxSteps:budget.value,requestKey:planKey.value},{timeout:90000})
    plan.value=result
    planKey.value=null
    data.value.plans=await request('@plans')
+   }finally{investigating.value=false}
  })
 }
 function inspect(resource,before){
@@ -33,9 +39,9 @@ const admin=computed(()=>tenant.value?.role==='ADMIN')
 const lead=computed(()=>admin.value||tenant.value?.role==='MANAGER')
 const roles={ADMIN:'管理员',MANAGER:'主管',MEMBER:'成员'}
 const types={TICKET:'服务工单',BOOKING:'空间预约',PURCHASE:'采购申请',STOCK:'物资领用'}
-const state={QUEUED:'排队中',RUNNING:'执行中',...statuses,PENDING:'待审批',APPROVED:'已批准',ASSIGNED:'已派单',REJECTED:'已驳回'}
+const state={NEEDS_REVIEW:'需人工复核',QUEUED:'排队中',RUNNING:'执行中',...statuses,PENDING:'待审批',APPROVED:'已批准',ASSIGNED:'已派单',REJECTED:'已驳回'}
 const labels={APPROVE:'批准',REJECT:'驳回',ASSIGN:'派单',COMPLETE:'完成',CANCEL:'撤销'}
-const tools={policy:'制度检索',availability:'资源核验',orders:'业务查询',diagnose:'问题诊断',draft:'生成草稿'}
+const tools={investigate:'多智能体调查',policy:'制度检索',availability:'资源核验',orders:'业务查询',diagnose:'问题诊断',draft:'生成草稿'}
 const data=ref({}), tab=ref('documents'), q=ref(''), matches=ref(), audit=ref([])
 const article=ref({}), graph=ref({nodes:[]}), versions=ref([]), workflow=ref(), current=ref()
 const f=ref({}), resource=ref({}), member=ref({}), selected=ref(), decision=ref({})
@@ -180,19 +186,14 @@ function publish(){
 <details class="research">
 <summary>多智能体调查 · 规划、取证与复核</summary>
 <form class="stack" @submit.prevent="investigate">
-<textarea rows="2" required maxlength="500" v-model.trim="goal" placeholder="例如：结合库存、在途采购和领用制度，评估是否需要补货"/>
+<textarea aria-label="调查目标" rows="2" required maxlength="500" v-model.trim="goal" placeholder="例如：结合库存、在途采购和领用制度，评估是否需要补货"/>
 <label>最多执行 <input type="number" min="1" max="6" v-model.number="budget" required> 步</label>
-<button class="primary">开始调查</button>
+<button class="primary" :disabled="!goal">开始调查</button>
+<span role="status" v-if="investigating">正在调查并复核证据…</span>
 </form>
-<select v-if="data.plans?.length" aria-label="调查历史" v-model="plan"><option v-for="item in data.plans" :key="item.id" :value="item">{{item.goal}}</option></select>
+<select v-if="data.plans?.length" aria-label="调查历史" v-model="plan"><option disabled :value="null">选择调查记录</option><option v-for="item in data.plans" :key="item.id" :value="item">{{item.goal}}</option></select>
 <article v-if="plan" data-testid="plan-result">
-<b>{{plan.status==='approved'?'复核通过':'需要人工核对'}} · {{plan.mode}}</b>
-<p>{{plan.answer}}</p>
-<small>{{plan.steps}} 步 · 模型选择 {{plan.modelCalls}} 次 · {{plan.stopReason}}</small>
-<ol><li v-for="step in plan.trace"><b>{{step.agent}} · {{step.action}}</b><p>{{step.observation}}</p></li></ol>
-<p>复核意见　{{plan.review}}</p>
-<details><summary>查看证据（{{plan.evidence?.length}}）</summary>
-<p v-for="e in plan.evidence">{{e.id}} · {{e.tool}}　{{e.content}}</p></details>
+<InvestigationReport :plan="plan"/>
 </article></details>
 <h3>工作流编排</h3>
 <select aria-label="工作流" :value="workflow" @change="choose(data.workflows[$event.target.selectedIndex])"><option v-for="w in data.workflows" :value="w.id">{{w.name}} · v{{w.version}}</option></select>
@@ -203,7 +204,8 @@ function publish(){
 <details v-if="admin&&i"><summary>连接前置节点</summary><label v-for="prev in graph.nodes.slice(0,i)"><input type="checkbox" v-model="node.after" :value="prev.id">{{tools[prev.tool]}} · {{prev.id}}</label></details>
 </div></div>
 <template v-if="admin">
-<div class="bar"><button v-for="(label,t) in tools" @click="add(t)">＋{{label}}</button></div>
+<div class="bar"><button v-for="(label,t) in tools" :key="t" :disabled="t==='investigate' && graph.nodes.some(n=>n.tool===t)" @click="add(t)">＋{{label}}</button></div>
+<small>每个工作流最多添加一个调查节点。复核未通过时将跳过草稿生成。</small>
 <form @submit.prevent="publish"><input required placeholder="流程名称" v-model.trim="graph.name"><button>{{['support','purchase','analysis'].includes(graph.id)?'发布副本':'发布版本'}}</button>
 <button type="button" @click="choose()">新建</button>
 <button type="button" v-if="graph.id&&!['support','purchase','analysis'].includes(graph.id)" @click="guard(async()=>versions=await request('@workflows/'+graph.id+'/versions'))">版本记录</button></form>
@@ -261,6 +263,8 @@ function publish(){
 <p v-if="current.worker">执行节点 {{current.worker}} · 第 {{current.attempt}} 次领取</p>
 <p v-if="current.error" role="alert">{{current.error}}</p>
 <p v-if="current.model">{{current.model}} · {{current.mode}}</p><p v-for="step in current.steps">{{step.wave?'第 '+step.wave+' 批 · ':''}}{{tools[step.tool]}} · {{step.result}} · {{step.durationMs}} ms</p>
+<p role="status" v-if="current.status==='NEEDS_REVIEW'">已跳过草稿生成。请核对证据，补充问题后重新运行。</p>
+<InvestigationReport v-if="current.investigation" :key="current.id" :plan="current.investigation"/>
 <template v-if="current.draft"><h4>单据草稿</h4><p v-for="(v,k) in current.draft">{{k}}　{{v}}</p></template>
 <div class="bar" v-if="current.status==='WAITING_CONFIRMATION'">
 <button class="primary" @click="save('@runs/'+current.id+'/confirm',{})">确认创建单据</button><button @click="save('@runs/'+current.id+'/cancel',{})">取消</button></div>

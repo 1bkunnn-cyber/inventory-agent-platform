@@ -167,10 +167,10 @@ def tenant_request(path,req):
     query=re.sub(r'^手册规定[：:]','',query)
     if not terms(query):return {"hits":[]}
     admin=req.get("manager") is True
-    missing,docs=tenant_index.lookup(tenant,req["revisions"],admin,MODEL_ID,
+    missing,docs,mode=tenant_index.lookup(tenant,req["revisions"],admin,MODEL_ID,
         lambda:encode(query).tolist() if ENCODER else vector(set(terms(query))))
     if missing:return {"missing":missing}
-    return {"hits":search(query,admin,[],docs)}
+    return {"hits":search(query,admin,[],docs),"retrieval":mode}
 
 class Handler(BaseHTTPRequestHandler):
     def send_json(self,result):
@@ -198,5 +198,5 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=='__main__':
     import tenant_index
     index()
-    tenant_index.init()
+    tenant_index.init(len(encode("维度")) if ENCODER else DIM)
     ThreadingHTTPServer((os.getenv('KB_BIND','127.0.0.1'),18765),Handler).serve_forever()

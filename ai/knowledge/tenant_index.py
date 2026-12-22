@@ -4,6 +4,7 @@ from contextlib import contextmanager, closing
 from pathlib import Path
 
 DSN = os.getenv("KNOWLEDGE_DSN")
+ANN_MIN = int(os.getenv("FLOW_HNSW_MIN_DOCS", "0"))
 PATH = Path(os.getenv("FLOW_INDEX_PATH", str(Path.home()/".flowmind"/"knowledge.sqlite3")))
 
 
@@ -23,7 +24,7 @@ def connection(writer=None):
             yield db.execute
 
 
-def init():
+def init(dim=384):
     if not DSN:
         PATH.parent.mkdir(parents=True, exist_ok=True)
     with connection(-211072) as run:
@@ -34,6 +35,10 @@ def init():
         run(f"""CREATE TABLE IF NOT EXISTS fm_kb_chunk (
             tenant bigint, uid text, part integer, restricted boolean NOT NULL,
             payload text NOT NULL, embedding {kind} NOT NULL, PRIMARY KEY(tenant,uid,part))""")
+        if DSN and ANN_MIN > 0 and 1 <= dim <= 2000:
+            run(f"""CREATE INDEX IF NOT EXISTS fm_kb_hnsw_{dim} ON fm_kb_chunk
+                USING hnsw ((embedding::vector({dim})) vector_cosine_ops)
+                WHERE vector_dims(embedding)={dim}""")
 
 
 def update(tenant, doc, encoder, prepare):
@@ -57,22 +62,39 @@ def update(tenant, doc, encoder, prepare):
                encoder=excluded.encoder""", (tenant, uid, rev, encoder))
 
 
+def pg_candidates(run, where, query, tenant, manager, count):
+    args = (json.dumps(query), tenant, manager)
+    dim = len(query)
+    mode = "exact"
+    if 0 < ANN_MIN <= count and 1 <= dim <= 2000:
+        run("SET LOCAL hnsw.ef_search = 160")
+        sql = (f"SELECT payload, embedding::vector({dim}) <=> ?::vector AS distance" +
+               where + f" AND vector_dims(embedding)={dim} ORDER BY distance LIMIT 64")
+        rows = run(sql, args).fetchall()
+        if len(rows) == 64:
+            return rows, "ann"
+        mode = "fallback"
+    # Uncast column bypasses the HNSW expression index even when it exists.
+    return run("SELECT payload, embedding <=> ?::vector AS distance" + where +
+               " ORDER BY distance,uid,part LIMIT 64", args), mode
+
+
 def lookup(tenant, revisions, manager, encoder, embed_query):
     with connection() as run:
         saved = {uid: (rev, model) for uid, rev, model in run(
             "SELECT uid,revision,encoder FROM fm_kb_revision WHERE tenant=?", (tenant,))}
         missing = [uid for uid, rev in revisions.items() if saved.get(uid) != (rev, encoder)]
         if missing:
-            return missing, []
+            return missing, [], "sync"
         if saved.keys() != revisions.keys():
             raise RuntimeError("source/index mismatch")
         query = embed_query()
         where = " FROM fm_kb_chunk WHERE tenant=? AND (NOT restricted OR ?)"
         if DSN:
-            rows = run("SELECT payload, embedding <=> ?::vector AS distance" + where +
-                       " ORDER BY distance,uid,part LIMIT 64", (json.dumps(query), tenant, manager))
+            rows, mode = pg_candidates(run, where, query, tenant, manager, len(saved))
         else:
+            mode = "sqlite"
             rows = run("SELECT payload,embedding" + where + " ORDER BY uid,part", (tenant, manager))
             rows = heapq.nsmallest(64, ((p, 1-sum(a*b for a,b in zip(query,json.loads(v))))
                                         for p,v in rows), key=lambda pair: pair[1])
-        return [], [dict(json.loads(p), similarity=1-dist) for p,dist in rows]
+        return [], [dict(json.loads(p), similarity=1-dist) for p,dist in rows], mode

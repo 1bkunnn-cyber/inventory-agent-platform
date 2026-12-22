@@ -38,6 +38,13 @@ public class StudioQueue {
             """,(r,i)->new Job(id,r.getLong(1),r.getLong(2),r.getString(3),r.getString(4),r.getString(5),r.getLong(6),owner),id);
     }
 
+    boolean renew(Job job){
+        return db.update("""
+            UPDATE fm_worker_job SET ready_at=CURRENT_TIMESTAMP(6)+INTERVAL 45 SECOND
+            WHERE uid=? AND owner_id=? AND epoch=? AND ready_at>CURRENT_TIMESTAMP(6)
+            """,job.id(),owner,job.epoch())==1;
+    }
+
     enum Outcome { PROGRESS, RETRY, DONE }
 
     // The CAS locks the lease until the matching execution payload has committed.

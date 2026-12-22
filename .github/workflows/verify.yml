@@ -82,6 +82,7 @@ jobs:
           docker compose cp ops/rag_smoke.py knowledge:/tmp/rag_smoke.py
           docker compose exec -T knowledge python -B /tmp/rag_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/planning_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ai/eval/planning.py
           "$RUNNER_TEMP/mcp/bin/python" ops/worker_smoke.py
       - name: Replace static discovery with Nacos and two material replicas
         run: |

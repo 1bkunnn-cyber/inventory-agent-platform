@@ -12,11 +12,15 @@ public class ModelBudget {
 
     public ModelBudget(JdbcTemplate db) { this.db=db; }
 
+    long minute(){
+        return db.queryForObject("select floor(unix_timestamp()/60)", Long.class);
+    }
+
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public boolean reserve(long actor,int limit) {
         if(limit<=0)return false;
         db.update("insert into fm_model_budget(actor,minute_id,spent) values(?,0,0) on duplicate key update actor=?", actor,actor);
-        long minute=db.queryForObject("select floor(unix_timestamp()/60)", Long.class);
+        long minute=minute();
         return db.update("""
             update fm_model_budget set spent=case when minute_id=? then spent+1 else 1 end, minute_id=?
             where actor=? and (minute_id<>? or spent<?)

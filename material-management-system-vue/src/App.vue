@@ -20,6 +20,7 @@ const groups = [
 const role = computed(()=>account.user?.role)
 const title = computed(()=>route.path!='/front' && groups.flat().find(item=>'/'+item[0]===route.path)?.[1])
 function visible(path){
+ if(!account.legacyAccess) return ['flow','studio','knowledge','personal-center'].includes(path)
  if(role.value==='MANAGER') return true
  if(role.value==='ADMIN') return path!=='permission-manage'
  return ['flow','studio','knowledge','dashboard','assistant','application-manage','material-inbound-manage','material-outbound-manage','personal-center','front'].includes(path)

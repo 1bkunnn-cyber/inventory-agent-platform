@@ -12,7 +12,7 @@ python demo/fetch-embedding.py
 Invoke-RestMethod http://127.0.0.1:18765/health
 ```
 
-确认 encoder 为 bge-small-zh。无模型可省略 -LocalModel，使用本地规则和哈希向量。启动脚本检查知识服务就绪。Compose 默认使用 pgvector 保存手册哈希向量，租户稿件在 MySQL 中按版本保存，按请求传递可见文档，未构建独立的租户向量索引。新建 Compose 数据卷自动加载 V7 至 V9。已存在的演示卷应先备份，在同一业务库按顺序应用 demo/V7__flow.sql、V8__harness.sql、V9__studio.sql。不要在业务数据库使用演示种子。
+确认 encoder 为 bge-small-zh。无模型可省略 -LocalModel，使用本地规则和哈希向量。启动脚本检查知识服务就绪。Compose 默认使用 pgvector 保存手册哈希向量，租户稿件在 MySQL 中按版本保存，按版本增量同步至租户索引。新建 Compose 数据卷自动加载 V7 至 V12。已存在的演示卷应先备份，在同一业务库按顺序应用 demo/V7__flow.sql、V8__harness.sql、V9__studio.sql、V10__workers.sql、V11__ledger.sql 和 V12__planning.sql。不要在业务数据库使用演示种子。
 
 ## 五分钟演示
 
@@ -25,7 +25,7 @@ Invoke-RestMethod http://127.0.0.1:18765/health
 
 ## 复现
 
-以下操作向隔离数据库写入数据，保留测试租户。先停止展示实例。模型强制验收期间临时调高单实例每用户限额，默认值为 120。
+以下操作向隔离数据库写入数据，保留测试租户。先停止展示实例。模型强制验收期间临时调高跨实例每用户限额，默认值为 120。
 
 ```powershell
 ./demo/stop.ps1
@@ -38,6 +38,13 @@ python ops/flow_smoke.py --base $base
 python ops/studio_smoke.py --base $base
 python ops/harness_smoke.py --base $base
 python ops/flow_contention.py
+python ops/planning_smoke.py --base $base --require-model
+python ai/eval/planning.py --base $base --require-model
+python ops/rag_smoke.py
+. ./demo/env.ps1
+$env:MMS_VERIFY='1'
+python ops/worker_smoke.py --base $base --local-db
+Remove-Item Env:MMS_VERIFY
 node demo/flowmind.cjs
 python ai/eval/run.py --base $base --interval 0.03 --require-model --output logs/flowmind/forced.json
 python ai/eval/retrieval.py
@@ -53,5 +60,4 @@ Harness 指定流水检查需要物资 #2 已有流水。CI 先运行 ops/smoke.
 - 16 并发对同一资源发出 160 次冻结请求，容量 40，成功 40，冲突 120，实际冻结 40。单轮端到端 P95 为 101.9 ms，含冲突响应和 HTTP 建连。样本仅用于验证竞争下的一致性，不代表生产吞吐。
 - 6 次并发确认同一草稿只生成 1 张单据。调离组织后旧记录不可重放。超时扫描的双实例测试使用 H2，旧记录无截止时间时不会被补算。
 - 手册评测共 48 条标准查询、12 条口语改写、12 条无答案问题。哈希检索前两组首位命中 48 和 8，无答案返回候选 0。启用 BGE 后分别为 48、12 和 1。口语与无答案集合参与过主题词和约束规则调整，只能用于回归。检索命中不保证回答正确，未验证开放域或独立盲测集。
-- Studio 是有界顺序执行的 DAG，依赖决定先后顺序。模型只能在有限动作中选择，不能自行批准、执行脚本或接入任意工具。重复提交可能重复计算，最终记录和单据受唯一键与事务保护。节点间检查时间预算，不会中断已开始的调用。
-- 采购入账在演示资源池完成，未连接供应商或财务。原库存仍为全局域。租户全文随请求发送给知识服务，有 4 MB 限制。大规模上线前需要分区索引、独立凭据、分布式配额和持续负载验证。
+- Studio 支持按依赖并发执行、检查点与故障接管。模型和业务工具均有明确的授权范围。流程不会执行用户脚本，采购入账未对接供应商或财务。详见 [V12 的迁移与边界](v12.md)。
