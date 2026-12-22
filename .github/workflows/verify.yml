@@ -85,6 +85,7 @@ jobs:
           "$RUNNER_TEMP/mcp/bin/python" ai/eval/planning.py
           "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/team_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/team_load.py
           "$RUNNER_TEMP/mcp/bin/python" ops/worker_smoke.py
       - name: Replace static discovery with Nacos and two material replicas
         run: |

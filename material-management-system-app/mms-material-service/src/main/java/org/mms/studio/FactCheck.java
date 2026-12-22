@@ -38,6 +38,7 @@ final class FactCheck {
 
     static boolean relevant(String goal, String cited) {
         if (!required(goal).contains("policy") || !cited.contains(" · ")) return false;
+        if (cited.endsWith("…") || cited.substring(cited.lastIndexOf(" · ")+3).isBlank()) return false;
         boolean specific = false;
         for (String part : policyQuery(goal).split("、")) {
             String topic = subject(part.replaceAll(TERMS.get("policy"), ""));
@@ -107,20 +108,23 @@ final class FactCheck {
         if (needed.isEmpty() || !facts.keySet().containsAll(needed)) return "unknown";
         var lists = new HashMap<String,Inventory>();
         boolean review = false;
+        boolean details = goal.matches("(?s).*(列出|明细|有哪些|清单).*");
         try {
             for (String tool : List.of("availability","shortages","rooms")) {
                 if (!facts.containsKey(tool)) continue;
                 var list = parse(tool, facts.get(tool));
                 lists.put(tool, list);
+                if (details && needed.contains(tool) && !list.complete()) return "partial";
                 review |= !list.complete();
             }
             if (lists.containsKey("availability") && lists.containsKey("shortages")
                     && !consistent(lists.get("availability"), lists.get("shortages"))) return "conflict";
             int total = facts.containsKey("orders") ? documents(facts.get("orders")) : Integer.MAX_VALUE;
+            if (details && needed.contains("orders") && !needed.contains("overdue") && total > 0) return "partial";
             if (facts.containsKey("overdue")) {
                 var m = Pattern.compile("逾期单据 (\\d+) 件").matcher(facts.get("overdue"));
                 if (!m.matches() || Integer.parseInt(m.group(1)) > total) return "conflict";
-                review |= goal.contains("列出") && Integer.parseInt(m.group(1)) > 0;
+                if (details && Integer.parseInt(m.group(1)) > 0) return "partial";
             }
         } catch (IllegalArgumentException malformed) {
             return "conflict";
@@ -134,7 +138,9 @@ final class FactCheck {
             boolean found = false;
             for (String tool : scope) {
                 if (!lists.containsKey(tool)) continue;
-                if (lists.get(tool).rows.values().stream().noneMatch(r -> target.equals(r.name))) return "unknown";
+                long matches = lists.get(tool).rows.values().stream().filter(r -> target.equals(r.name)).count();
+                if (matches == 0) return "unknown";
+                if (matches > 1) return "ambiguous";
                 found = true;
             }
             if (!found) return "unknown";

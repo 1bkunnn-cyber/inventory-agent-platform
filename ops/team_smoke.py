@@ -189,3 +189,19 @@ assert first['orderId'] == replay['orderId'] and first['status'] == 'CONFIRMED'
 call(api+'/'+stale['id']+'/confirm', {}, expected=409)
 assert len(call(tenant+'/documents')) == 1
 print('Team DAG, replanning, visibility, budget, cancellation and atomic confirmation passed')
+
+# Read-only teams share the scheduler but may never turn into purchase orders.
+for scenario, goal, fields, required_tools in [
+    ('DISCOVERY', '核查库存、领用和工单积压', {'resourceId': resource['id']}, {'inventory', 'consumption', 'backlog'}),
+    ('INVENTORY_AUDIT', '核对库存和流水', {'resourceId': resource['id']}, {'inventory', 'audit'}),
+    ('TICKET_REVIEW', '核查工单积压', {}, {'tickets', 'backlog'}),
+]:
+    payload = dict(fields, scenario=scenario, goal=goal, requestKey=uuid4().hex)
+    item = finish(call(api, payload)['id'])
+    assert item['scenario'] == scenario and item['status'] in ('COMPLETED', 'NEEDS_REVIEW'), item
+    assert required_tools <= {task['tool'] for task in item['tasks']}, item
+    assert 'draft' not in item and 'orderId' not in item
+    assert call(api, payload)['id'] == item['id']
+    call(api+'/'+item['id']+'/confirm', {}, expected=409)
+assert len(call(tenant+'/documents')) == 1
+print('Read-only audit and ticket DAG isolation passed')

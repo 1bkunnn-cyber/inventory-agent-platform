@@ -4,10 +4,16 @@ import api from '@/plugins/axios'
 
 const props=defineProps({tenant:Object,resources:Array})
 const base='/flow/studio/'+props.tenant.id
-const names={planner:'任务规划',reviewer:'调查复核',procurement:'采购协作',inventory:'库存盘点',inbound:'在途核查',consumption:'领用分析',policy:'采购制度',ledger:'流水核验',risk:'风险评估',review:'采购复核',user:'发起人',flow:'单据中心'}
+const scenarios={DISCOVERY:'按目标组合查询',PURCHASE:'采购评估',INVENTORY_AUDIT:'库存审计',TICKET_REVIEW:'工单复核'}
+const scenario=ref('PURCHASE')
+const purchase=computed(()=>scenario.value==='PURCHASE')
+const needsStock=computed(()=>scenario.value!=='TICKET_REVIEW')
+const names={tickets:'工单查询',backlog:'积压分析',audit:'账实审计',planner:'任务规划',reviewer:'调查复核',procurement:'采购协作',inventory:'库存盘点',inbound:'在途核查',consumption:'领用分析',policy:'采购制度',ledger:'流水核验',risk:'风险评估',review:'采购复核',user:'发起人',flow:'单据中心'}
 const states={READY:'就绪',BLOCKED:'等待依赖',PENDING:'等待中',RUNNING:'执行中',COMPLETED:'已完成',FAILED:'失败',WAITING_CONFIRMATION:'待确认',NEEDS_REVIEW:'需人工复核',CONFIRMED:'已提交',CANCELLED:'已取消'}
 const stocks=computed(()=>props.resources.filter(r=>r.kind==='STOCK'))
 const resource=ref(),goal=ref('核对可用库存、在途采购与领用记录，结合采购制度评估补货需求。')
+const goals={DISCOVERY:'核查库存、在途、领用和工单积压',PURCHASE:goal.value,INVENTORY_AUDIT:'核对库存、预占和流水是否一致',TICKET_REVIEW:'核查当前可见的工单和积压情况'}
+watch(scenario,value=>goal.value=goals[value])
 const qty=ref(100),price=ref('12.50'),budget=ref('2000.00')
 watch(stocks,list=>{if(!list.some(x=>x.id===resource.value))resource.value=list[0]?.id},{immediate:true})
 const panel=ref(''),busy=ref(false),error=ref(''),runs=ref([]),run=ref(),focus=ref('')
@@ -81,7 +87,9 @@ function open(key){
 }
 let pendingStart
 async function start(){
- const body={goal:goal.value,resourceId:resource.value,quantity:qty.value,unitPriceCents:cents(price.value),budgetCents:cents(budget.value)}
+ const body={scenario:scenario.value,goal:goal.value}
+ if(needsStock.value)body.resourceId=resource.value
+ if(purchase.value)Object.assign(body,{quantity:qty.value,unitPriceCents:cents(price.value),budgetCents:cents(budget.value)})
  if(body.unitPriceCents>1e9)throw Error('单价不能超过一千万元')
  const payload=JSON.stringify(body)
  if(pendingStart?.payload!==payload)pendingStart={payload,key:crypto.randomUUID()}
@@ -104,31 +112,33 @@ async function save(revision){
 <template>
 <section class="team">
  <div class="row">
-  <button :aria-expanded="panel==='team'" :disabled="busy" @click="open('team')">采购协作</button>
+  <button :aria-expanded="panel==='team'" :disabled="busy" @click="open('team')">智能体协作</button>
   <button :aria-expanded="panel==='profiles'" :disabled="busy" @click="open('profiles')">模型与提示词</button>
   <small v-if="busy">正在更新…</small>
  </div>
  <p role="alert" v-if="error">{{error}}</p>
  <template v-if="panel==='team'">
-  <h3>采购评估</h3>
+  <h3>{{scenarios[scenario]}}</h3>
+  <label>业务场景 <select aria-label="业务场景" v-model="scenario" :disabled="busy"><option v-for="(label,id) in scenarios" :key="id" :value="id">{{label}}</option></select></label>
+  <small v-if="!purchase">只读分析，不生成采购单</small>
   <form @submit.prevent="act(start)">
    <label class="wide">评估目标<input required maxlength="500" v-model.trim="goal"></label>
-   <label>库存物资<select required v-model="resource"><option v-for="s in stocks" :key="s.id" :value="s.id">{{s.name}} #{{s.id}}</option></select></label>
-   <label>目标数量<input required type="number" min="1" max="1000000000" v-model.number="qty"></label>
+   <label v-if="needsStock">库存物资<select required v-model="resource"><option v-for="s in stocks" :key="s.id" :value="s.id">{{s.name}} #{{s.id}}</option></select></label>
+   <template v-if="purchase"><label>目标数量<input required type="number" min="1" max="1000000000" v-model.number="qty"></label>
    <label>单价（元）<input required inputmode="decimal" v-model.trim="price"></label>
-   <label>预算（元）<input required inputmode="decimal" v-model.trim="budget"></label>
-   <button class="primary" :disabled="busy||!resource||!goal">启动协作</button>
+   <label>预算（元）<input required inputmode="decimal" v-model.trim="budget"></label></template>
+   <button class="primary" :disabled="busy||(needsStock&&!resource)||!goal">启动协作</button>
   </form>
-  <p v-if="!stocks.length">请先在资源台账添加库存物资。</p>
+  <p v-if="needsStock&&!stocks.length">请先在资源台账添加库存物资。</p>
   <div class="row history">
    <label>协作历史 <select :disabled="busy||!runs.length" :value="run?.id" @change="act(async()=>{focus='';display(await read('/teams/'+$event.target.value))})">
-    <option v-for="r in runs" :key="r.id" :value="r.id">{{time(r.createdMs)}} · #{{r.resourceId}} · {{states[r.status]||r.status}}</option>
+    <option v-for="r in runs" :key="r.id" :value="r.id">{{time(r.createdMs)}} · {{scenarios[r.scenario||'PURCHASE']}} · {{states[r.status]||r.status}}</option>
    </select></label>
    <button :disabled="busy" @click="act(loadRuns)">刷新记录</button>
   </div>
   <article v-if="run" class="team-run" :data-status="run.status">
-   <div class="row"><strong>{{states[run.status]||run.status}}</strong><span>物资 #{{run.resourceId}} · 目标 {{run.quantity}} · 单价 {{money(run.unitPriceCents)}} · 预算 {{money(run.budgetCents)}}</span>
-    <small>{{run.tokens}} tokens　重规划 {{run.replans}} 次</small></div>
+   <div class="row"><strong>{{states[run.status]||run.status}}</strong><span v-if="run.quantity">物资 #{{run.resourceId}} · 目标 {{run.quantity}} · 单价 {{money(run.unitPriceCents)}} · 预算 {{money(run.budgetCents)}}</span>
+    <span v-else>{{scenarios[run.scenario]}} · 只读</span><small>{{run.tokens}} tokens　重规划 {{run.replans}} 次</small></div>
    <p>{{run.goal}}</p>
    <div class="board">
     <div class="graph">

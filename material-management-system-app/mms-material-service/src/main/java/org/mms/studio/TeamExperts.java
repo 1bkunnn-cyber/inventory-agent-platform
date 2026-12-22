@@ -26,29 +26,90 @@ public class TeamExperts {
         return Map.of("id",id,"tool",tool,"after",List.copyOf(deps));
     }
 
+    public record Capability(String tool,List<String> requires,boolean adminOnly){}
+    static List<Capability> catalog(){
+        return List.of(new Capability("inventory",List.of(),false),new Capability("inbound",List.of(),false),
+            new Capability("consumption",List.of(),false),new Capability("policy",List.of(),false),
+            new Capability("ledger",List.of("inventory"),true),
+            new Capability("risk",List.of("inventory","inbound","consumption","policy"),false),
+            new Capability("audit",List.of("ledger","consumption","inbound"),true),
+            new Capability("tickets",List.of(),false),new Capability("backlog",List.of("tickets"),false),
+            new Capability("review",List.of(),false));
+    }
+    static String scenario(Map<String,Object> input){
+        String value=String.valueOf(input.getOrDefault("scenario","PURCHASE"));
+        if(!Set.of("PURCHASE","INVENTORY_AUDIT","TICKET_REVIEW","DISCOVERY").contains(value))
+            throw new ResponseStatusException(BAD_REQUEST,"未知业务目标");
+        return value;
+    }
+    void requireAdmin(long tenant,long actor){
+        if(!admin(tenant,actor))throw new ResponseStatusException(FORBIDDEN);
+    }
     public List<Map<String,Object>> plan(long tenant,long actor,Map<String,Object> input) {
-        boolean audit = admin(tenant,actor) && input.get("goal").toString().matches("(?s).*(核账|对账|流水|账实).*");
-        return graph(false,audit);
+        boolean full=admin(tenant,actor);
+        if(objectives(input).contains("audit") && !full)throw new ResponseStatusException(FORBIDDEN);
+        return graph(input,full && input.get("goal").toString().matches("(?s).*(核账|对账|流水|账实).*"),Set.of());
+    }
+    // A read-only request can span domains. A purchase is never inferred from free text.
+    static List<String> objectives(Map<String,Object> input){
+        if(!scenario(input).equals("DISCOVERY"))return List.of(switch(scenario(input)){
+            case "INVENTORY_AUDIT" -> "audit";
+            case "TICKET_REVIEW" -> "backlog";
+            default -> "risk";
+        });
+        String goal=input.get("goal").toString();
+        var targets=new ArrayList<String>();
+        if(goal.matches("(?s).*(工单|报修|积压|派单).*"))targets.add("backlog");
+        if(goal.matches("(?s).*(审计|对账|核账|账实|流水).*"))targets.add("audit");
+        else{
+            if(goal.matches("(?s).*(库存|可用量|预占).*"))targets.add("inventory");
+            if(goal.matches("(?s).*(领用|消耗).*"))targets.add("consumption");
+            if(goal.matches("(?s).*(在途|到货).*"))targets.add("inbound");
+        }
+        if(targets.isEmpty())throw new ResponseStatusException(BAD_REQUEST,"请指定库存、在途、领用、流水或工单目标");
+        return targets;
+    }
+    private static List<Map<String,Object>> graph(Map<String,Object> input,boolean ledger,Set<String> reuse){
+        var registry=new HashMap<String,List<String>>();
+        for(var c:catalog())registry.put(c.tool(),c.requires());
+        var targets=objectives(input);
+        if(ledger && targets.contains("risk"))registry.put("risk",List.of("inventory","inbound","consumption","policy","ledger"));
+        var nodes=new ArrayList<Map<String,Object>>();
+        var resolved=new LinkedHashMap<String,String>();
+        class Planner {
+            String resolve(String tool){
+                if(resolved.containsKey(tool))return resolved.get(tool);
+                var deps=registry.get(tool).stream().map(this::resolve).toList();
+                String id=tool+(reuse.isEmpty() || reuse.contains(tool)?"":"2");
+                if(!reuse.contains(tool))nodes.add(task(id,tool,deps));
+                resolved.put(tool,id);
+                return id;
+            }
+        }
+        var planner=new Planner();
+        targets.forEach(planner::resolve);
+        nodes.add(task(reuse.isEmpty()?"review":"review2","review",List.copyOf(resolved.values())));
+        return nodes;
     }
 
-    private static List<Map<String,Object>> graph(boolean retry,boolean audit) {
-        var nodes = new ArrayList<Map<String,Object>>();
-        String suffix = retry ? "2" : "";
-        var deps = new ArrayList<String>();
-        for (String tool : List.of("inventory","inbound","consumption","policy")) {
-            boolean reuse = retry && tool.equals("consumption");
-            String id = reuse ? tool : tool+suffix;
-            if (!reuse) nodes.add(task(id,tool,List.of()));
-            deps.add(id);
+    private Map<String,Object> tickets(long tenant,long actor){
+        int pending=0,approved=0,assigned=0,overdue=0;
+        var ids=new ArrayList<Long>();
+        for(var d:flow.documents(actor,tenant)){
+            if(!"TICKET".equals(d.get("type")))continue;
+            switch(String.valueOf(d.get("status"))){
+                case "PENDING" -> pending++;
+                case "APPROVED" -> approved++;
+                case "ASSIGNED" -> assigned++;
+                default -> {continue;}
+            }
+            if(Boolean.TRUE.equals(d.get("overdue"))){
+                overdue++;
+                if(ids.size()<20)ids.add(n(d,"id"));
+            }
         }
-        if (audit) {
-            if (!retry) nodes.add(task("ledger","ledger",List.of("inventory")));
-            deps.add("ledger");
-        }
-        nodes.add(task("risk"+suffix,"risk",deps));
-        deps.add("risk"+suffix);
-        nodes.add(task("review"+suffix,"review",deps));
-        return nodes;
+        return Map.of("overdue",overdue,"documentIds",ids,"summary","可见工单待审批 "+pending+
+            "，待分派 "+approved+"，已分派 "+assigned+"，逾期 "+overdue);
     }
 
     private Map<String,Object> inventory(long t,long actor,long id) {
@@ -126,11 +187,38 @@ public class TeamExperts {
     public Map<String,Object> execute(long tenant,long actor,Map<String,Object> input,
             Map<String,Object> node,Map<String,Map<String,Object>> results) {
         boolean full=admin(tenant,actor);
-        long resource=n(input,"resourceId");
+        String scenario=scenario(input);
+        long resource=input.containsKey("resourceId")?n(input,"resourceId"):0;
         String tool=node.get("tool").toString(), id=node.get("id").toString();
         boolean retry=id.endsWith("2");
         String suffix=retry?"2":"";
         if (!id.equals(tool+suffix)) throw new ResponseStatusException(FORBIDDEN,"专家工具不匹配");
+        if(!scenario.equals("PURCHASE")){
+            if(objectives(input).contains("audit") && !full)throw new ResponseStatusException(FORBIDDEN);
+            if(plan(tenant,actor,input).stream().noneMatch(task->id.equals(task.get("id"))))
+                throw new ResponseStatusException(FORBIDDEN);
+            return switch(tool){
+                case "inventory" -> inventory(tenant,actor,resource);
+                case "ledger" -> ledger(tenant,actor,resource,results.get("inventory"));
+                case "inbound","consumption" -> documents(tenant,actor,resource,tool.equals("consumption"),full);
+                case "tickets" -> tickets(tenant,actor);
+                case "backlog" -> {
+                    var tickets=results.get("tickets");
+                    boolean late=n(tickets,"overdue")>0;
+                    yield Map.of("summary",tickets.get("summary")+(late?"，优先跟进逾期工单 "+tickets.get("documentIds"):"，无逾期"),
+                        "reviewRequired",late);
+                }
+                case "audit" -> Map.of("summary",results.get("ledger").get("summary")+"，"+results.get("consumption").get("summary")+
+                    "，"+results.get("inbound").get("summary"),"reviewRequired",!Boolean.TRUE.equals(results.get("ledger").get("balanced")));
+                case "review" -> {
+                    var reports=objectives(input).stream().map(results::get).toList();
+                    String summary=String.join("；",reports.stream().map(r->r.get("summary").toString()).toList());
+                    yield Map.of("summary",summary,"reviewRequired",reports.stream().anyMatch(r->Boolean.TRUE.equals(r.get("reviewRequired"))),
+                        "evidenceIds",List.copyOf(results.keySet()));
+                }
+                default -> throw new ResponseStatusException(FORBIDDEN);
+            };
+        }
         var data=new LinkedHashMap<String,Object>(switch(tool) {
             case "inventory" -> inventory(tenant,actor,resource);
             case "inbound" -> documents(tenant,actor,resource,false,full);
@@ -155,6 +243,7 @@ public class TeamExperts {
             var answer=model.choose(actor,tenant,tool.equals("ledger")?"inventory":tool,
                 prompt.substring(0,Math.min(prompt.length(),3900)),choices);
             String choice=choices.contains(answer.choice()) && !"fallback".equals(answer.mode()) ? answer.choice() : "escalate";
+            if(missing && !retry && !"fallback".equals(answer.mode()))choice="replan";
             data.put("decision",choice);
             data.put("mode",answer.mode());
             data.put("model",answer.model());
@@ -163,7 +252,7 @@ public class TeamExperts {
             data.put("evidenceIds",List.copyOf(results.keySet()));
             if (review) {
                 if ("replan".equals(choice)) {
-                    data.put("replan",graph(true,results.containsKey("ledger")));
+                    data.put("replan",graph(input,results.containsKey("ledger"),Set.of("consumption","ledger")));
                     data.put("summary",data.get("summary")+" 重新核对库存、在途和采购制度。");
                 }
                 boolean hold=blocked || disagreement || !"accept".equals(choice);

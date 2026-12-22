@@ -17,7 +17,7 @@ const root='http://127.0.0.1:15173'
   await p.locator('button[type=submit]').click()
   await p.waitForURL('**/dashboard')
   await p.goto(root+'/studio')
-  await button('采购协作').click()
+  await button('智能体协作').click()
   const [created]=await Promise.all([
    p.waitForResponse(r=>r.request().method()==='POST' && /^\/api\/flow\/studio\/\d+\/teams$/.test(new URL(r.url()).pathname)),
    button('启动协作').click()
@@ -30,6 +30,20 @@ const root='http://127.0.0.1:15173'
   assert.ok(['WAITING_CONFIRMATION','NEEDS_REVIEW'].includes(status),status)
   await p.evaluate(()=>window.scrollTo(0,0))
   await p.screenshot({path:'logs/portfolio/team.png',animations:'disabled',fullPage:true})
+  for(const scenario of ['DISCOVERY','INVENTORY_AUDIT','TICKET_REVIEW']){
+   await p.getByLabel('业务场景').selectOption(scenario)
+   const [response]=await Promise.all([
+    p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/teams')),
+    button('启动协作').click()
+   ])
+   assert.ok(response.ok())
+   const item=await response.json()
+   assert.equal(item.scenario,scenario)
+   await run.getByText(item.goal,{exact:true}).waitFor()
+   await p.locator('.team-run:is([data-status="COMPLETED"],[data-status="NEEDS_REVIEW"])').waitFor({timeout:200000})
+   assert.equal(await run.getByText(/确认提交/).count(),0)
+   console.log('read only passed',scenario)
+  }
   await button('模型与提示词').click()
   await p.locator('.profiles').waitFor()
   assert.equal(await p.locator('.flow [role=alert]:visible').count(),0)

@@ -43,6 +43,7 @@ public class TeamRuntime {
         send(id,"scheduler","user",status,reason);
     }
     static boolean safe(Map<String,Object> input,Map<String,Object> draft){
+        if(!TeamExperts.scenario(input).equals("PURCHASE"))return false;
         long qty=((Number)draft.get("quantity")).longValue();
         return "PURCHASE".equals(draft.get("type")) && input.get("resourceId").equals(draft.get("resourceId"))
             && qty>0 && qty<=((Number)input.get("quantity")).longValue()
@@ -143,6 +144,9 @@ public class TeamRuntime {
                 db.update("UPDATE fm_team SET replans=1 WHERE uid=?",j.id);
                 send(j.id,j.node,"planner","REPLAN","补充核验，保留已完成证据");
                 expand(j,result.get("replan"));
+            }else if(!TeamExperts.scenario(j.input).equals("PURCHASE")){
+                stop(j.id,Boolean.FALSE.equals(result.get("reviewRequired")) && !result.containsKey("draft")
+                    ?"COMPLETED":"NEEDS_REVIEW",result.get("summary").toString());
             }else if(Boolean.FALSE.equals(result.get("reviewRequired")) && result.containsKey("draft")
                      && safe(j.input,decode(encode(result.get("draft"))))){
                 db.update("UPDATE fm_team SET status='WAITING_CONFIRMATION',draft_json=? WHERE uid=?",

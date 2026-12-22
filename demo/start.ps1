@@ -69,7 +69,7 @@ if($LocalModel){
         if(!$localKey){$localKey=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')}
         $env:LLAMA_API_KEY=$localKey
         try {
-            Start-DemoProcess llama $server "-m $model --host 127.0.0.1 --port 18766 --alias local-qwen3 --jinja --reasoning off -ngl 99 -c 4096 -np 1" $modelDir
+            Start-DemoProcess llama $server "-m $model --host 127.0.0.1 --port 18766 --alias local-qwen3 --jinja --reasoning off -ngl 12 -t 2 -c 4096 -np 1" $modelDir
         } finally {$env:LLAMA_API_KEY=$null}
     }
     $headers=@{}
@@ -180,6 +180,7 @@ foreach($name in $ports.Keys){
             }
         }
     }
+    if($name -eq 'material-service' -and !$env:MMS_AI_SYNTHETIC){$env:MMS_AI_SYNTHETIC='false'}
     try {Start-DemoProcess $name java.exe $params $dir}
     finally {
         foreach($key in $aiEnvironment.Keys){[Environment]::SetEnvironmentVariable($key,$null)}

@@ -62,6 +62,37 @@ class TeamExpertsTest {
         assertTrue(second.get("summary").toString().contains("缺少适用采购制度"));
     }
 
+    @Test void auditRequiresAdministratorAndChecksBothBalances() {
+        input.put("scenario","INVENTORY_AUDIT");
+        when(flow.ledger(7,1,5,Long.MAX_VALUE)).thenReturn(Map.of("balance",Map.of("expected",6,"expectedReserved",1)));
+        var plan=experts.plan(1,7,input);
+        assertEquals(List.of("inventory","ledger","consumption","inbound","audit","review"),
+            plan.stream().map(n->n.get("tool")).toList());
+        assertEquals(true,run(plan).get("reviewRequired"));
+        assertFalse(TeamRuntime.safe(input,Map.of("type","PURCHASE","resourceId",5,"quantity",1)));
+        when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","MEMBER")));
+        assertThrows(ResponseStatusException.class,()->experts.plan(1,7,input));
+        assertThrows(ResponseStatusException.class,()->experts.execute(1,7,input,plan.getFirst(),Map.of()));
+    }
+
+    @Test void ticketsNeedNoResourceOrPurchaseFields() {
+        input.clear();
+        input.put("scenario","TICKET_REVIEW");
+        input.put("goal","工单积压");
+        var plan=experts.plan(1,7,input);
+        assertEquals(false,run(plan).get("reviewRequired"));
+        when(flow.documents(7,1)).thenReturn(List.of(
+            Map.of("id",8,"type","TICKET","status","ASSIGNED","overdue",true),
+            Map.of("id",9,"type","TICKET","status","COMPLETED","overdue",true)));
+        var report=run(plan);
+        assertEquals(true,report.get("reviewRequired"));
+        assertEquals(List.of(8L),results.get("tickets").get("documentIds"));
+        assertFalse(report.containsKey("draft"));
+        verifyNoInteractions(model);
+        input.put("scenario","UNKNOWN");
+        assertThrows(ResponseStatusException.class,()->experts.plan(1,7,input));
+    }
+
     @Test void rejectExcessAndPartialScope() {
         input.put("unitPriceCents",Long.MAX_VALUE);
         assertFalse(run(experts.plan(1,7,input)).containsKey("draft"));

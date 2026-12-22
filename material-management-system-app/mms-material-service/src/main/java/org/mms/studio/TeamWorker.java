@@ -19,11 +19,14 @@ public class TeamWorker {
         if(!slots.tryAcquire())return;
         Thread.startVirtualThread(()->{
             try{
-                var job=runtime.claim();
-                if(job==null)return;
-                Thread pulse=Thread.startVirtualThread(()->heartbeat(job));
-                try{execute(job);}
-                finally{pulse.interrupt();}
+                // Drain a bounded burst while work exists. Keep the idle poll rate and slot limit.
+                for(int i=0;i<32;i++){
+                    var job=runtime.claim();
+                    if(job==null)return;
+                    Thread pulse=Thread.startVirtualThread(()->heartbeat(job));
+                    try{execute(job);}
+                    finally{pulse.interrupt();}
+                }
             }catch(RuntimeException error){
                 log.warn("Team scheduler failed, leases will expire",error);
             }finally{slots.release();}
@@ -50,7 +53,7 @@ public class TeamWorker {
                 return;
             }
             Map<String,Object> result=job.node().equals("planner")
-                ? Map.of("plan",experts.plan(job.tenant(),job.actor(),job.input()),"summary","已生成采购核验计划")
+                ? Map.of("plan",experts.plan(job.tenant(),job.actor(),job.input()),"summary","已生成协作计划")
                 : experts.execute(job.tenant(),job.actor(),job.input(),job.spec(),job.results());
             runtime.complete(job,result,null,false);
         }catch(ResponseStatusException error){

@@ -28,6 +28,12 @@ public class TeamController {
         return Long.parseLong(s);
     }
 
+    @GetMapping("/capabilities")
+    public List<TeamExperts.Capability> capabilities(@PathVariable("tenant") long t){
+        studio.scope(t,user.id());
+        return TeamExperts.catalog();
+    }
+
     @PostMapping
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Map<String,Object> start(@PathVariable("tenant") long t,@RequestBody Map<String,Object> body){
@@ -36,15 +42,23 @@ public class TeamController {
         if(!(body.get("requestKey") instanceof String key && key.matches("[!-~]{1,96}")
              && body.get("goal") instanceof String goal && !goal.isBlank() && goal.length()<=500))
             throw new ResponseStatusException(BAD_REQUEST);
-        long resource=positive(body,"resourceId",9007199254740991L);
         var input=new TreeMap<String,Object>();
-        input.put("resourceId",resource);
         input.put("goal",goal.strip());
-        input.put("quantity",positive(body,"quantity",1000000000));
-        input.put("unitPriceCents",positive(body,"unitPriceCents",1000000000));
-        input.put("budgetCents",positive(body,"budgetCents",9007199254740991L));
-        if(db.queryForList("SELECT id FROM flow_resource WHERE tenantId=? AND id=? AND kind='STOCK'",t,resource).isEmpty())
-            throw new ResponseStatusException(NOT_FOUND);
+        String scenario=TeamExperts.scenario(body);
+        if(!scenario.equals("PURCHASE"))input.put("scenario",scenario);
+        var objectives=TeamExperts.objectives(input);
+        if(objectives.contains("audit"))experts.requireAdmin(t,actor);
+        if(!objectives.equals(List.of("backlog"))){
+            long resource=positive(body,"resourceId",9007199254740991L);
+            input.put("resourceId",resource);
+            if(db.queryForList("SELECT id FROM flow_resource WHERE tenantId=? AND id=? AND kind='STOCK'",t,resource).isEmpty())
+                throw new ResponseStatusException(NOT_FOUND);
+        }
+        if(scenario.equals("PURCHASE")){
+            input.put("quantity",positive(body,"quantity",1000000000));
+            input.put("unitPriceCents",positive(body,"unitPriceCents",1000000000));
+            input.put("budgetCents",positive(body,"budgetCents",9007199254740991L));
+        }
         String id=UUID.randomUUID().toString(), payload=runtime.encode(input);
         db.update("""
             INSERT INTO fm_team(uid,tenant_id,actor,request_key,visibility,input_json,status,created_ms,deadline)
@@ -89,6 +103,7 @@ public class TeamController {
         var row=db.queryForMap("SELECT * FROM fm_team WHERE uid=?",id);
         var data=runtime.decode(row.get("input_json"));
         data.put("id",id);
+        data.putIfAbsent("scenario","PURCHASE");
         data.put("createdMs",row.get("created_ms"));
         for(String k:List.of("status","tokens","replans"))data.put(k,row.get(k));
         if(row.get("draft_json")!=null)data.put("draft",runtime.decode(row.get("draft_json")));
