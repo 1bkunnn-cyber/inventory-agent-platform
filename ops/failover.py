@@ -4,6 +4,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from urllib.error import HTTPError
+from http.client import IncompleteRead
 from pathlib import Path
 import subprocess
 import time
@@ -30,7 +31,7 @@ def wait(label, probe, timeout=120):
                 print(f"{label}: {attempts} attempt(s)", flush=True)
                 return result
             reason = "not ready"
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError, RuntimeError) as error:
+        except (OSError, IncompleteRead, ValueError, KeyError, subprocess.SubprocessError, RuntimeError) as error:
             reason = str(error)
         if time.monotonic() >= deadline:
             raise RuntimeError(f"{label}: {reason}")
@@ -109,7 +110,7 @@ def observe(token, finished):
             status = "200" if len(page["records"]) == 1 else "bad-page"
         except HTTPError as exc:
             status = str(exc.code)
-        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        except (OSError, IncompleteRead, ValueError, KeyError, RuntimeError) as exc:
             status = type(exc).__name__
         counts[status] += 1
         if status != "200":
@@ -118,6 +119,7 @@ def observe(token, finished):
     print("Crash window HTTP outcomes", dict(counts), "last error at seconds", last_error, flush=True)
     if not counts["200"]:
         raise RuntimeError("No successful reads recorded during crash exercise")
+    return counts
 
 
 def cycle(nodes, token, abrupt):

@@ -91,6 +91,7 @@ jobs:
           docker compose -f compose.yaml -f compose.nacos.yaml ps
       - name: Prove registry membership, traffic distribution, failover and recovery
         run: |
+          python3 ops/test_failover.py
           python3 ops/failover.py
           python3 ops/smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/studio_smoke.py
