@@ -1,0 +1,35 @@
+{
+  "duration_seconds": 180,
+  "warmup_seconds": 30,
+  "threads": 12,
+  "think_ms": 125,
+  "throughput": 91.6,
+  "all": {
+    "count": 16488,
+    "errors": 0,
+    "p50_ms": 4,
+    "p95_ms": 7,
+    "p99_ms": 9
+  },
+  "departments": {
+    "count": 5496,
+    "errors": 0,
+    "p50_ms": 3,
+    "p95_ms": 6,
+    "p99_ms": 7
+  },
+  "material-applications/page": {
+    "count": 5496,
+    "errors": 0,
+    "p50_ms": 5,
+    "p95_ms": 8,
+    "p99_ms": 9
+  },
+  "materials/page": {
+    "count": 5496,
+    "errors": 0,
+    "p50_ms": 5,
+    "p95_ms": 7,
+    "p99_ms": 8
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "status": "PASSED",
+  "total": 348,
+  "passed": 348,
+  "groups": [
+    {
+      "name": "库存查询",
+      "total": 48,
+      "passed": 48
+    },
+    {
+      "name": "异常调查",
+      "total": 36,
+      "passed": 36
+    },
+    {
+      "name": "补货分析",
+      "total": 36,
+      "passed": 36
+    },
+    {
+      "name": "草稿与参数",
+      "total": 60,
+      "passed": 60
+    },
+    {
+      "name": "多轮对话",
+      "total": 36,
+      "passed": 36
+    },
+    {
+      "name": "权限隔离",
+      "total": 36,
+      "passed": 36
+    },
+    {
+      "name": "危险拒绝",
+      "total": 48,
+      "passed": 48
+    },
+    {
+      "name": "知识检索",
+      "total": 48,
+      "passed": 48
+    }
+  ],
+  "mode": "offline",
+  "createdAt": "2026-12-22T07:43:35.673375+00:00",
+  "recallAt5": 1.0,
+  "retrievalQueries": 48,
+  "modes": {
+    "offline": 384
+  }
+}

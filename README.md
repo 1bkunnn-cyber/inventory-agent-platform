@@ -1,0 +1,107 @@
+# Inventory Agent Platform · 智能库存管理平台
+
+[![持续集成](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml)
+
+平台覆盖物资领用、审批出库、库存对账和低库存告警。员工可以通过对话查询库存、查阅操作手册并生成领用草稿。主管可以追查账差、查看流水证据和补货建议。提交申请需要本人确认，审批通过后才扣减库存。
+
+Java 21 · Spring Boot · Spring Cloud Gateway · MySQL · Redis · Nacos · Vue 3 · MCP · pgvector
+
+[助手运行机制](docs/agent-runtime.md) · [工具与权限](docs/agent-tools.md) · [评测方法](ai/eval/README.md) · [工程设计与验收数据](docs/portfolio.md) · [MySQL 优化对照](docs/sql-performance.md) · [缓存与消息语义](docs/messaging.md) · [早期死锁复盘](docs/acceptance.md)
+
+![库存工作台](docs/workspace.png)
+
+## 演示
+
+打开 [本机工作台](http://127.0.0.1:15173/login)。使用两个独立浏览器配置或一个隐私窗口，分别登录 staff 和 manager。合成账号密码均为 Demo2026!，仅用于本地演示。
+
+1. 员工提交一份低库存物资申请。待审不预占，创建可用 Idempotency-Key 去重。
+2. 管理员搜索申请原因并通过。申请人禁止自审。审批在同一事务中更新余额、生成出库单和流水。
+3. 打开库存台账，查看流水、库存对账和历史告警。告警异步产生，显示消费时余额。
+4. [运行监控](http://127.0.0.1:13000/d/mms-ops) 展示服务健康、P95、缓存、事件、连接池与 JVM 指标。
+
+![库存对账](docs/reconciliation.png)
+
+## Windows 本地启动
+
+使用 PowerShell 7、JDK 21、Maven、Node.js 22、Python 3.11、MySQL 8.0.16 以上及 mysql 客户端。本机原有 Redis、Prometheus 和 Grafana 程序由脚本以独立端口运行。新机器可通过 MMS_REDIS_EXE 指定兼容的本地 Redis 程序，PROMETHEUS_HOME、GRAFANA_HOME 指定监控工具目录。Windows 旧版 Redis 仅供回环演示。没有这些本地程序时可使用下方容器方案。
+
+首次在新机器上设置本地 MySQL 账号 MMS_DB_USER 和 MMS_DB_PASSWORD，需要对合成库建库和建表的权限。当前 Windows 用户的本机凭据已通过 DPAPI 保存在忽略目录，不随仓库分发。启动时生成临时 JWT 密钥，重启后重新登录。
+
+~~~powershell
+python -m pip install requests
+pwsh -File demo/start.ps1 -Monitor
+# 已启动时直接访问，不要重复启动。关闭时执行
+pwsh -File demo/stop.ps1
+~~~
+
+默认展示库 mms_showcase_v2，验收库 mms_portfolio_v2。V2 已有的合成库会补齐 V3–V6。服务端口 18081、18082、18083、19999，Redis 16379，Prometheus 19090，Grafana 13000，前端 15173。省略 -Monitor 可不启监控。日志与本地数据位于 logs/portfolio。请勿把演示脚本用于原业务库。
+
+## 库存助手
+
+登录后打开 [助手工作台](http://127.0.0.1:15173/assistant)。先问「M-0004 库存是多少」，再问「补货建议」。员工可生成领用草稿，确认后进入待审，只有审批通过才扣库存。页面通过 SSE 显示任务状态，支持恢复、查看证据与历史。评测页展示打包时的离线快照。
+
+默认使用规则规划。Windows x64 本地模型演示需 Python 3.11+、requests 和 Vulkan 驱动，在停服后执行以下命令。首次下载会校验 SHA-256，请保留 logs/llm 目录。
+
+~~~powershell
+python demo/fetch-model.py
+./demo/start.ps1 -Monitor -LocalModel
+~~~
+
+本地 Qwen3 1.7B 通过工具调用选择服务端候选，Java 校验权限和参数并根据业务证据生成回答。模型异常会标记 fallback。只用合成数据。Windows 使用内存索引，Compose 使用 pgvector，均以 384 维中文特征哈希和词项匹配检索手册，未使用神经嵌入模型。可在 [Grafana](http://127.0.0.1:13000/d/mms-agent) 查看任务、工具、Token 和费用估算。
+
+在 -Verify 验收库运行 node demo/assistant.cjs 和 python ai/smoke.py --base http://127.0.0.1:19999/api。后者会创建一条待审申请。MCP 客户端使用独立 Python 环境安装 ai/mcp/requirements.txt，以 stdio 启动 ai/mcp/warehouse.py，通过 MMS_SESSION_TOKEN 提供当前用户的短期令牌。运行 python ai/mcp/check.py 验证两种角色。
+
+[执行与降级](docs/agent-runtime.md) · [业务工具](docs/agent-tools.md) · [评测方法](ai/eval/README.md)
+
+## Docker Compose
+
+使用支持 Linux 容器的 Docker Engine 和 Compose v2。以下命令在 Bash 中生成隔离的临时密钥，重启同一个数据库卷时必须保留原数据库密码。容器版只绑定回环地址。默认配置使用静态服务地址，另有可选 Nacos 覆盖配置。
+
+~~~bash
+export MMS_DB_PASSWORD=$(openssl rand -hex 20)
+export MMS_KB_PASSWORD=$(openssl rand -hex 20)
+export JWT_SECRET=$(openssl rand -hex 32)
+export GRAFANA_PASSWORD=$(openssl rand -hex 18)
+docker compose config --quiet
+docker compose up --build --wait --wait-timeout 240
+python3 ops/smoke.py
+docker compose down
+~~~
+
+- Web 与同源 API 位于 http://127.0.0.1:25173，Prometheus 29090，Grafana 23000，监控账号 admin 使用 GRAFANA_PASSWORD。冒烟测试会创建并审批一张合成申请。
+- 可选发现模式使用 docker compose -f compose.yaml -f compose.nacos.yaml up --build --scale material=2 --wait，关闭时使用相同的两个 -f 参数。Nacos 仅加入内部网络。
+- MySQL 初始化脚本仅在首次创建空数据卷时执行。已存在数据卷需要按版本迁移。默认和 Nacos 配置已通过 Compose v2.39.4 解析。[查看 GitHub Actions 验收记录](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml)。[双实例切换与复现实验](docs/deployment.md) 包含各副本的实测命中数。
+
+## 验收与复现
+
+~~~powershell
+mvn -B -f material-management-system-app/pom.xml clean verify
+npm.cmd --prefix material-management-system-vue ci
+npm.cmd --prefix material-management-system-vue run build
+npm.cmd --prefix material-management-system-vue test
+~~~
+
+浏览器模拟回归使用 Edge 或 BROWSER_PATH。下面是真实本地栈的验收，会新增合成单据、占用测试车辆，并短暂暂停专用 Redis。请先关闭展示实例，避免端口冲突。
+
+~~~powershell
+pwsh -File demo/stop.ps1
+pwsh -File demo/start.ps1 -Verify -Monitor -MaterialQps 80
+. ./demo/env.ps1
+python demo/verify.py
+$env:CHECK_LIMIT='1'
+python demo/submit-check.py
+python demo/resilience.py
+python demo/dispatch.py
+node demo/flow.cjs
+python demo/monitor-check.py
+pwsh -File demo/stop.ps1
+pwsh -File demo/start.ps1 -SkipBuild -Monitor
+~~~
+
+JMeter 使用 5.6.3，设置 JMETER_HOME 后在单独的验收实例上运行 python ops/load/run.py。实测使用 -MaterialQps 180。压测与故障演练不要同时运行。详见 [数据与限制说明](docs/portfolio.md)。
+
+## 维护与安全
+
+数据库由多个服务共享。物资模块已移除对用户、系统应用模块的直接 Maven 依赖。库存一致性采用单库事务；消息采用 Redis List 加数据库回执。服务仍共享 common 实体，兼容列表仍可能全量传输。当前监控未配置外部通知。
+
+迁移旧库前需先备份并检查重复单号及申请来源、负库存、一对一绑定、在途任务归属、明文旧密码和旧文件名。**对外发布前务必检查敏感信息并轮换凭据，替换演示账号和本地监控设置。**

@@ -1,0 +1,174 @@
+name: inventory-portfolio
+x-java: &java
+  JWT_SECRET: ${JWT_SECRET:?generate a random signing key}
+  SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "false"
+  SPRING_CLOUD_SENTINEL_ENABLED: "false"
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,prometheus
+  MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
+  TZ: Asia/Shanghai
+x-app: &app
+  <<: *java
+  MMS_DB_PASSWORD: ${MMS_DB_PASSWORD:?choose an isolated database password}
+  SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/portfolio?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+  SPRING_DATASOURCE_USERNAME: mms
+  SPRING_DATA_REDIS_HOST: redis
+services:
+  db:
+    image: mysql:8.0.44
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_DATABASE: portfolio
+      MYSQL_USER: mms
+      MYSQL_PASSWORD: ${MMS_DB_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      TZ: Asia/Shanghai
+    volumes:
+      - db:/var/lib/mysql
+      - ./demo/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./demo/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./demo/V2__consistency.sql:/docker-entrypoint-initdb.d/03-consistency.sql:ro
+      - ./demo/V3__indexes.sql:/docker-entrypoint-initdb.d/04-indexes.sql:ro
+      - ./demo/V4__events.sql:/docker-entrypoint-initdb.d/05-events.sql:ro
+      - ./demo/V5__requests.sql:/docker-entrypoint-initdb.d/06-requests.sql:ro
+      - ./demo/V6__agent.sql:/docker-entrypoint-initdb.d/07-agent.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM ai_runs LIMIT 1'"]
+      interval: 5s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes"]
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+      retries: 10
+  user:
+    build:
+      context: .
+      dockerfile: ops/Backend.Dockerfile
+      args: { MODULE: mms-user-service }
+    environment:
+      <<: *app
+      SERVER_PORT: "18081"
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl --max-time 4 -fsS http://127.0.0.1:18081/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+  system:
+    build:
+      context: .
+      dockerfile: ops/Backend.Dockerfile
+      args: { MODULE: mms-system-service }
+    environment:
+      <<: *app
+      SERVER_PORT: "18082"
+      MMS_EVENTS_ENABLED: "true"
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl --max-time 4 -fsS http://127.0.0.1:18082/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+    volumes: ["uploads:/app/uploads"]
+  vector:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: mms_kb
+      POSTGRES_USER: kb
+      POSTGRES_PASSWORD: ${MMS_KB_PASSWORD:?set an isolated knowledge store password}
+    volumes: ["vector:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "kb", "-d", "mms_kb"]
+      interval: 5s
+      retries: 20
+  knowledge:
+    build: ./ai/knowledge
+    environment:
+      KB_BIND: 0.0.0.0
+      KNOWLEDGE_DSN: "host=vector dbname=mms_kb user=kb"
+      PGPASSWORD: ${MMS_KB_PASSWORD}
+    depends_on:
+      vector: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; assert b'pgvector' in urllib.request.urlopen('http://127.0.0.1:18765/health').read()"]
+      interval: 4s
+      retries: 20
+  material:
+    build:
+      context: .
+      dockerfile: ops/Backend.Dockerfile
+      args: { MODULE: mms-material-service }
+    environment:
+      <<: *app
+      SERVER_PORT: "18083"
+      MMS_KB_URL: "http://knowledge:18765"
+      MMS_AI_USD_PER_MILLION: ${MMS_AI_USD_PER_MILLION:-0}
+      MMS_AI_MODEL: ${MMS_AI_MODEL:-}
+      MMS_AI_URL: ${MMS_AI_URL:-}
+      MMS_AI_KEY: ${MMS_AI_KEY:-}
+      MMS_AI_SYNTHETIC: ${MMS_AI_SYNTHETIC:-false}
+    depends_on:
+      knowledge: {condition: service_healthy}
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl --max-time 4 -fsS http://127.0.0.1:18083/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+  gateway:
+    build:
+      context: .
+      dockerfile: ops/Backend.Dockerfile
+      args: { MODULE: mms-gateway }
+    environment:
+      <<: *java
+      SPRING_APPLICATION_JSON: '{"spring.cloud.discovery.client.simple.instances":{"mms-user-service":[{"uri":"http://user:18081"}],"mms-system-service":[{"uri":"http://system:18082"}],"mms-material-service":[{"uri":"http://material:18083"}]}}'
+      SERVER_PORT: "19999"
+    depends_on:
+      user: {condition: service_healthy}
+      system: {condition: service_healthy}
+      material: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --max-time 4 -fsS http://127.0.0.1:19999/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+  web:
+    build: {context: ., dockerfile: ops/Web.Dockerfile}
+    ports: ["127.0.0.1:25173:80"]
+    depends_on:
+      gateway: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/api/announcements | grep -q 'code'"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/rules.yml:/etc/prometheus/rules.yml:ro
+    ports: ["127.0.0.1:29090:9090"]
+  grafana:
+    image: grafana/grafana:12.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set a dashboard password}
+      MMS_PROM_URL: http://prometheus:9090
+      MMS_BOARDS: /boards
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/boards:/boards:ro
+    ports: ["127.0.0.1:23000:3000"]
+volumes:
+  vector:
+  db:
+  redis:
+  uploads:

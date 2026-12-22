@@ -1,0 +1,38 @@
+# Optional service discovery; keep all Nacos ports internal to this Compose network.
+x-discovery: &discovery
+  SPRING_CLOUD_NACOS_DISCOVERY_ENABLED: "true"
+  SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR: nacos:8848
+  # Replace the base simple discovery list and force the in-network registry address.
+  SPRING_APPLICATION_JSON: '{"spring.cloud.nacos.discovery.server-addr":"nacos:8848","spring.cloud.nacos.discovery.register-enabled":true,"spring.cloud.loadbalancer.cache.enabled":false}'
+services:
+  nacos:
+    image: nacos/nacos-server:v2.5.1
+    environment:
+      MODE: standalone
+      JVM_XMS: 256m
+      JVM_XMX: 384m
+      JVM_XMN: 128m
+      PREFER_HOST_MODE: hostname
+      NACOS_AUTH_ENABLE: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8848/nacos/v1/console/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 24
+  gateway:
+    environment: *discovery
+    depends_on:
+      nacos: {condition: service_healthy}
+  user:
+    environment: *discovery
+    depends_on:
+      nacos: {condition: service_healthy}
+  material:
+    environment: *discovery
+    depends_on:
+      nacos: {condition: service_healthy}
+  system:
+    environment: *discovery
+    depends_on:
+      nacos: {condition: service_healthy}

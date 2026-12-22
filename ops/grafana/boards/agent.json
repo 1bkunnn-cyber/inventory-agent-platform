@@ -1,0 +1,139 @@
+{
+  "uid": "mms-agent",
+  "title": "库存助手 · 执行监控",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "规划次数",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(mode)(mms_agent_plans_total)"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "任务平均耗时（秒）",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(status)(rate(mms_agent_run_seconds_sum[5m])) / sum by(status)(rate(mms_agent_run_seconds_count[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "工具调用次数",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(name)(mms_agent_tool_seconds_count)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "模型 Token",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(mms_agent_tokens_total)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "估算费用（美元）",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(mms_agent_estimated_usd_total)"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "任务数",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(status)(mms_agent_run_seconds_count)"
+        }
+      ]
+    }
+  ]
+}

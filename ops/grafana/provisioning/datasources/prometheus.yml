@@ -1,0 +1,9 @@
+apiVersion: 1
+datasources:
+  - name: MMS
+    uid: mms-prom
+    type: prometheus
+    access: proxy
+    url: $MMS_PROM_URL
+    isDefault: true
+    editable: false

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <style>
+      .title { font: 700 42px Arial, sans-serif; fill: #1f2937; }
+      .h2 { font: 700 24px Arial, sans-serif; fill: #1f2937; }
+      .txt { font: 500 20px Arial, sans-serif; fill: #111827; }
+      .small { font: 500 18px Arial, sans-serif; fill: #374151; }
+      .box { rx: 16; ry: 16; stroke-width: 2.5; }
+      .solid { stroke: #374151; stroke-width: 3; fill: none; marker-end: url(#arrow); }
+      .dash { stroke: #6b7280; stroke-width: 2.5; stroke-dasharray: 12 8; fill: none; marker-end: url(#arrow2); }
+      .data { stroke: #4b5563; stroke-width: 2.5; fill: none; marker-end: url(#arrow); }
+      .govern { stroke: #ca8a04; stroke-width: 2.5; stroke-dasharray: 10 8; fill: none; marker-end: url(#arrow3); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <polygon points="0,0 10,5 0,10" fill="#374151" />
+    </marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <polygon points="0,0 10,5 0,10" fill="#6b7280" />
+    </marker>
+    <marker id="arrow3" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <polygon points="0,0 10,5 0,10" fill="#ca8a04" />
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1920" height="1080" fill="#ffffff"/>
+  <text x="960" y="70" text-anchor="middle" class="title">MMS Overall Architecture (Spring Cloud Alibaba)</text>
+
+  <rect x="70" y="170" width="300" height="190" class="box" fill="#dbeafe" stroke="#60a5fa"/>
+  <text x="220" y="220" text-anchor="middle" class="h2">User Roles</text>
+  <text x="220" y="265" text-anchor="middle" class="txt">Admin / Employee / Visitor</text>
+
+  <rect x="450" y="170" width="560" height="190" class="box" fill="#dcfce7" stroke="#4ade80"/>
+  <text x="730" y="225" text-anchor="middle" class="h2">Frontend App</text>
+  <text x="730" y="270" text-anchor="middle" class="txt">Vue 3 + Pinia + Router</text>
+  <text x="730" y="310" text-anchor="middle" class="small">material-management-system-vue</text>
+
+  <rect x="1090" y="170" width="380" height="190" class="box" fill="#ffedd5" stroke="#fb923c"/>
+  <text x="1280" y="225" text-anchor="middle" class="h2">Unified Entry</text>
+  <text x="1280" y="270" text-anchor="middle" class="txt">Spring Cloud Gateway</text>
+  <text x="1280" y="310" text-anchor="middle" class="small">mms-gateway : 9999</text>
+
+  <rect x="260" y="460" width="430" height="150" class="box" fill="#fee2e2" stroke="#f87171"/>
+  <text x="475" y="510" text-anchor="middle" class="h2">mms-user-service (8081)</text>
+  <text x="475" y="555" text-anchor="middle" class="txt">User / Dept / Employee / Permission</text>
+
+  <rect x="745" y="460" width="430" height="150" class="box" fill="#fee2e2" stroke="#f87171"/>
+  <text x="960" y="510" text-anchor="middle" class="h2">mms-system-service (8082)</text>
+  <text x="960" y="555" text-anchor="middle" class="txt">Announcement / News / Warehouse / Transport</text>
+
+  <rect x="1230" y="460" width="430" height="150" class="box" fill="#fee2e2" stroke="#f87171"/>
+  <text x="1445" y="510" text-anchor="middle" class="h2">mms-material-service (8083)</text>
+  <text x="1445" y="555" text-anchor="middle" class="txt">Material / Inbound / Outbound / Approval</text>
+
+  <rect x="220" y="740" width="320" height="150" class="box" fill="#ede9fe" stroke="#a78bfa"/>
+  <text x="380" y="800" text-anchor="middle" class="h2">MySQL</text>
+  <text x="380" y="845" text-anchor="middle" class="txt">Business Data Storage</text>
+
+  <rect x="610" y="740" width="320" height="150" class="box" fill="#ede9fe" stroke="#a78bfa"/>
+  <text x="770" y="800" text-anchor="middle" class="h2">Redis</text>
+  <text x="770" y="845" text-anchor="middle" class="txt">Cache / Session</text>
+
+  <rect x="1000" y="740" width="320" height="150" class="box" fill="#fef9c3" stroke="#facc15"/>
+  <text x="1160" y="800" text-anchor="middle" class="h2">Nacos</text>
+  <text x="1160" y="845" text-anchor="middle" class="txt">Service Discovery &amp; Config</text>
+
+  <rect x="1390" y="740" width="320" height="150" class="box" fill="#fef9c3" stroke="#facc15"/>
+  <text x="1550" y="800" text-anchor="middle" class="h2">Sentinel</text>
+  <text x="1550" y="845" text-anchor="middle" class="txt">Flow Control / Circuit Breaker</text>
+
+  <line x1="370" y1="265" x2="450" y2="265" class="solid"/>
+  <line x1="1010" y1="265" x2="1090" y2="265" class="solid"/>
+
+  <line x1="1280" y1="360" x2="475" y2="460" class="solid"/>
+  <line x1="1280" y1="360" x2="960" y2="460" class="solid"/>
+  <line x1="1280" y1="360" x2="1445" y2="460" class="solid"/>
+
+  <line x1="960" y1="535" x2="690" y2="535" class="dash"/>
+  <line x1="1445" y1="535" x2="690" y2="535" class="dash"/>
+
+  <line x1="475" y1="610" x2="380" y2="740" class="data"/>
+  <line x1="960" y1="610" x2="380" y2="740" class="data"/>
+  <line x1="1445" y1="610" x2="380" y2="740" class="data"/>
+
+  <line x1="475" y1="610" x2="770" y2="740" class="data"/>
+  <line x1="960" y1="610" x2="770" y2="740" class="data"/>
+
+  <line x1="475" y1="610" x2="1160" y2="740" class="govern"/>
+  <line x1="960" y1="610" x2="1160" y2="740" class="govern"/>
+  <line x1="1445" y1="610" x2="1160" y2="740" class="govern"/>
+
+  <line x1="475" y1="610" x2="1550" y2="740" class="govern"/>
+  <line x1="960" y1="610" x2="1550" y2="740" class="govern"/>
+  <line x1="1445" y1="610" x2="1550" y2="740" class="govern"/>
+
+  <rect x="1330" y="930" width="560" height="120" class="box" fill="#f9fafb" stroke="#9ca3af"/>
+  <text x="1360" y="975" class="small">Legend:</text>
+  <text x="1450" y="975" class="small">Solid arrow = Business request path</text>
+  <text x="1450" y="1015" class="small">Dashed arrow = Governance / registry relation</text>
+</svg>

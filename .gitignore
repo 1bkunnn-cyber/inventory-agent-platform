@@ -1,0 +1,80 @@
+# === IDE 配置 ===
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+out/
+
+# === Maven / Java 编译产物 ===
+.m2/
+target/
+*.class
+*.jar
+*.war
+*.ear
+hs_err_pid*
+
+# === Node.js / 前端 ===
+node_modules/
+dist/
+.cache/
+.vite/
+
+# === 日志与运行时 ===
+logs/
+*.log
+*.pid
+*.seed
+*.pid.lock
+
+# === 环境工具（本地开发用，不入库）===
+/grafana*/
+/nacos*/
+/prometheus*/
+/Redis*/
+/sentinel*
+Redis-x64-*/
+
+# === 数据库 ===
+*.sql
+*.db
+*.sqlite
+*.sqlite3
+
+# === 操作系统 ===
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# === 临时文件 ===
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+~$*
+
+# === 构建工具 ===
+.mvn/
+mvnw
+mvnw.cmd
+
+# === 文档与截图（按需入库）===
+# *.md
+# *.txt
+# *.png
+# *.jpg
+
+__pycache__/
+*.pyc
+.env
+*.dpapi
+!demo/*.sql
+material-management-system-app/mms-system-service/uploads/
+
+ai/eval/report.json
+ai/eval/model.json
+
+/.trae/
+/material-management-system-app/uploads/

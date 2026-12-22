@@ -1,0 +1,128 @@
+/* Emergency Response Theme - Professional & Clean */
+:root {
+  /* Brand Colors - Slate & Emerald */
+  --el-color-primary: #0f172a; /* Slate 900 - Deep, professional */
+  --el-color-primary-light-3: #334155;
+  --el-color-primary-light-5: #64748b;
+  --el-color-primary-light-7: #94a3b8;
+  --el-color-primary-light-8: #cbd5e1;
+  --el-color-primary-light-9: #f1f5f9;
+  --el-color-primary-dark-2: #020617;
+  
+  --el-color-success: #059669; /* Emerald 600 */
+  --el-color-warning: #d97706; /* Amber 600 */
+  --el-color-danger: #dc2626; /* Red 600 */
+  --el-color-info: #64748b; /* Slate 500 */
+
+  /* Backgrounds */
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f1f5f9; /* Slate 50 - Cool gray background */
+  
+  /* Borders */
+  --el-border-radius-base: 6px; /* Tighter radius for technical feel */
+  --el-border-color: #e2e8f0;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  color: #1e293b;
+}
+
+/* Card Improvements */
+.el-card {
+  border: 1px solid var(--el-border-color) !important;
+  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1) !important;
+  transition: all 0.2s ease-in-out;
+}
+
+.el-card:hover {
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1) !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* Input Fields */
+.el-input__wrapper {
+  box-shadow: 0 0 0 1px #e2e8f0 inset !important;
+  padding: 8px 12px;
+}
+
+.el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 2px var(--el-color-primary) inset !important;
+}
+
+/* Buttons */
+.el-button--primary {
+  background-color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+  font-weight: 500;
+}
+
+.el-button--primary:hover {
+  background-color: #1e293b;
+  border-color: #1e293b;
+}
+
+/* Navigation Bar Override */
+.top-bar {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important;
+}
+
+[class$='-manage'] .content {
+  width: min(1200px, 92%) !important;
+  margin: 0 auto;
+  padding: 72px 20px 60px !important;
+}
+
+[class$='-manage'] .menu-bar {
+  background-color: transparent !important;
+  padding: 12px 0 !important;
+}
+
+.content .operation-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0 !important;
+}
+
+.content .el-table {
+  border-radius: 8px !important;
+  overflow: hidden !important;
+  background-color: #fff;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06) !important;
+}
+
+.content .el-table thead th.el-table__cell {
+  background: #f8fafc !important;
+  color: #334155 !important;
+  font-weight: 600;
+}
+
+.content .el-table .el-table__cell {
+  padding: 10px 12px !important;
+}
+
+.content .el-table__body tr:hover > td.el-table__cell {
+  background: #f1f5f9 !important;
+}
+
+.el-dialog__body {
+  padding-top: 16px;
+}
+
+.el-form-item {
+  margin-bottom: 16px;
+}
+
+.el-form-item__label {
+  color: #334155;
+}
+
+.el-input__wrapper,
+.el-select__wrapper {
+  min-height: 36px;
+}

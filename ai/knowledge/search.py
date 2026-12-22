@@ -1,0 +1,93 @@
+"""Local and pgvector-backed hybrid retrieval over a trusted, versioned handbook."""
+import hashlib, math, os, re, json, threading
+from collections import Counter
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT=Path(__file__).parent
+DSN=os.getenv("KNOWLEDGE_DSN")
+DIM=384
+ALIASES={"领料":"领用","领东西":"领用","申领":"申请","审批":"审核","取消":"撤销","发货":"出库","收货":"入库",
+         "口令":"密码","派车":"车辆调度","运输":"车辆调度","缺货":"库存预警","警报":"告警","盘点":"对账","采购":"补货","余额":"库存"}
+def terms(s):
+    for k,v in ALIASES.items():s=s.replace(k,v)
+    return [x[i:i+2] for x in re.findall(r'[一-龥a-z0-9]+',s.lower()) for i in range(len(x)-1)]
+def vector(ts):
+    a=[0.0]*DIM
+    for word,freq in Counter(ts).items():
+        h=int.from_bytes(hashlib.blake2b(word.encode(),digest_size=4).digest(),'little')
+        a[h%DIM]+=(1 if h>>31 else -1)*(1+math.log(freq))
+    norm=math.sqrt(sum(x*x for x in a)) or 1
+    return [round(x/norm,6) for x in a]
+def documents():
+    raw=(ROOT/'manual.md').read_text(encoding='utf8')
+    for i,chunk in enumerate(raw.split('\n## ')[1:],1):
+        title,body=chunk.strip().split('\n',1)
+        private=title.endswith(' [manager]')
+        title=title.removesuffix(' [manager]')
+        for part in range(0,len(body),420):
+            text=body[part:part+480]
+            digest=hashlib.sha256((title+text+str(private)).encode()).hexdigest()
+            yield dict(id=f'KB-{i:02}-{part//420+1}',title=title,text=text,source=f'manual.md §{i} · {digest[:8]}',
+                       private=private,hash=digest,embedding=vector(terms((title+' ')*3+text)))
+DOCS=list(documents())
+def index():
+    if not DSN:return
+    import psycopg
+    with psycopg.connect(DSN,connect_timeout=4) as db:
+        db.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        db.execute("CREATE TABLE IF NOT EXISTS handbook (id text PRIMARY KEY,digest text,restricted boolean,embedding vector(384))")
+        db.execute("SELECT pg_advisory_xact_lock(211071)")
+        for d in DOCS:
+            db.execute("""INSERT INTO handbook VALUES (%s,%s,%s,%s::vector)
+              ON CONFLICT (id) DO UPDATE SET digest=excluded.digest, restricted=excluded.restricted,embedding=excluded.embedding
+              WHERE handbook.digest IS DISTINCT FROM excluded.digest""",(d['id'],d['hash'],d['private'],str(d['embedding'])))
+        db.execute('DELETE FROM handbook WHERE NOT (id=ANY(%s))',([x['id'] for x in DOCS],))
+def search(query,manager):
+    docs=[x for x in DOCS if manager or not x['private']]
+    q=set(terms(query))
+    if not q:return []
+    v=vector(q)
+    if DSN:
+        import psycopg
+        with psycopg.connect(DSN,connect_timeout=3) as db:
+            sim=dict(db.execute("""SELECT id,1-(embedding <=> %s::vector) FROM handbook
+                   WHERE NOT restricted OR %s ORDER BY 2 DESC LIMIT 24""",(str(v),manager)))
+    else:sim={d['id']:sum(a*b for a,b in zip(v,d['embedding'])) for d in docs}
+    tokens={d['id']:Counter(terms(d['title']+' '+d['text'])) for d in docs}
+    df=Counter(t for words in tokens.values() for t in words)
+    result=[]
+    for d in docs:
+        words=tokens[d['id']]
+        hits=q & words.keys()
+        if not hits:continue
+        bm=sum(math.log(1+(len(docs)-df[t]+.5)/(df[t]+.5))*words[t]*2.2/(words[t]+1.2) for t in hits)
+        title=len(q.intersection(terms(d['title'])))
+        score=round(bm+2*sim.get(d['id'],0)+1.5*title,4)
+        result.append(dict(score=score,**{k:d[k] for k in ['id','title','text','source']}))
+    return sorted(result,key=lambda d:(-d['score'],d['id']))[:5]
+class Handler(BaseHTTPRequestHandler):
+    def send_json(self,result):
+        data=json.dumps(result,ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header('Content-Type','application/json; charset=utf-8')
+        self.send_header('Content-Length',str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        if self.path!='/health':return self.send_error(404)
+        self.send_json(dict(store='pgvector' if DSN else 'memory',chunks=len(DOCS)))
+    def do_POST(self):
+        if self.path!='/search':return self.send_error(404)
+        try:
+            n=int(self.headers.get('Content-Length',0))
+            if not 0<n<=8192:raise ValueError()
+            req=json.loads(self.rfile.read(n))
+            if not isinstance(req['query'],str) or len(req['query'])>1000:raise ValueError()
+            self.send_json(search(req['query'],req.get('manager') is True))
+        except (ValueError,KeyError,TypeError):self.send_error(400)
+        except Exception:self.send_error(503)
+    def log_message(self,*args):pass
+if __name__=='__main__':
+    index()
+    ThreadingHTTPServer((os.getenv('KB_BIND','127.0.0.1'),18765),Handler).serve_forever()
