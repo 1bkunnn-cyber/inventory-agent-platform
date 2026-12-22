@@ -79,7 +79,7 @@ const newsStore = useNewsStore();
 const announcementStore = useAnnouncementStore();
 const permissionStore = usePermissionStore();
 
-const defaultImage = 'https://picsum.photos/400/200?random=0';
+const defaultImage = '/inventory-cover.svg';
 const newsList = ref([]);
 const announcementList = ref([]);
 
@@ -97,7 +97,8 @@ const carouselImages = computed(() => {
 });
 
 const handleImageError = (e: Event) => {
-  (e.target as HTMLImageElement).src = defaultImage;
+  const image = e.target as HTMLImageElement;
+  if (!image.src.endsWith(defaultImage)) image.src = defaultImage;
 };
 
 onMounted(async () => {

@@ -57,7 +57,7 @@ const newsStore = useNewsStore();
 
 const searchQuery = ref('');
 const newsList = ref([]);
-const defaultImage = 'https://picsum.photos/400/200?random=0';
+const defaultImage = '/inventory-cover.svg';
 
 // 分页相关
 const currentPage = ref(1);
@@ -70,7 +70,8 @@ const displayedNews = computed(() => {
 });
 
 const handleImageError = (e: Event) => {
-  (e.target as HTMLImageElement).src = defaultImage;
+  const image = e.target as HTMLImageElement;
+  if (!image.src.endsWith(defaultImage)) image.src = defaultImage;
 };
 
 onMounted(async () => {

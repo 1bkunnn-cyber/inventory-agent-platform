@@ -1,4 +1,4 @@
-"""Create a separate synthetic database. Never reset or import the graduation dump."""
+"""Create a separate synthetic database. Never reset existing data or import external database dumps."""
 import os, subprocess, shutil, sys
 from pathlib import Path
 

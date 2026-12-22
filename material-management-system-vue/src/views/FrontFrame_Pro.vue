@@ -9,8 +9,8 @@
       <div class="hero-section">
         <div class="hero-content">
           <div class="hero-text">
-            <h1>应急物资管理系统</h1>
-            <p>高效调度 · 精准追踪 · 实时响应</p>
+            <h1>{{ projectStore.getProjectName }}</h1>
+            <p>库存动态 · 领用审批 · 智能查询</p>
           </div>
           <!-- Hero Carousel (Smaller, Card-like) -->
           <div class="hero-carousel-wrapper">
@@ -84,6 +84,8 @@
 </template>
 
 <script setup lang="ts">
+import { useProjectStore } from '@/stores/project/project'
+const projectStore = useProjectStore()
 import { ref, computed, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useNewsStore } from '@/stores/news';

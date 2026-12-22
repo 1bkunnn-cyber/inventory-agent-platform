@@ -2,7 +2,7 @@
 <template>
   <div class="register-container">
     <el-card class="register-card">
-      <h1>欢迎注册 {{ projectStore.getProjectName }}</h1>
+      <h1>{{ projectStore.getProjectName }}</h1>
       <h2>注册</h2>
       <el-form
         :model="form"
@@ -152,7 +152,7 @@ const onSubmit = async () => {
 }
 
 .register-card {
-  width: 400px;
+  width: min(400px, 94vw);
   padding: 20px;
 }
 

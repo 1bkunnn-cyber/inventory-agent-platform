@@ -53,7 +53,7 @@ import MenuLine from '@/components/MenuLine.vue';
 const router = useRouter();
 const newsStore = useNewsStore();
 
-const defaultImage = 'https://picsum.photos/400/200?random=0';
+const defaultImage = '/inventory-cover.svg';
 const newsList = ref([]);
 const loading = ref(false);
 const noMore = ref(false);

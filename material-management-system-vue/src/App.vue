@@ -1,4 +1,6 @@
 <script setup>
+import { useProjectStore } from '@/stores/project/project'
+const projectStore = useProjectStore()
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from './stores/user'
@@ -29,7 +31,7 @@ function logout(){account.logout();location.replace('/login')}
 <div v-if="title && account.user" class="workspace">
   <div v-if="open" class="veil" @click="open=false"></div>
   <aside :class="{open}">
-    <strong><el-icon><Box/></el-icon>物资管理系统</strong>
+    <strong><el-icon><Box/></el-icon>{{ projectStore.getProjectName }}</strong>
     <template v-for="[group,...links] in groups" :key="group">
       <small v-if="links.some(([path])=>visible(path))">{{group}}</small>
       <router-link v-for="[path,label,icon] in links.filter(([p])=>visible(p))" :key="path" :to="'/'+path" @click="open=false">

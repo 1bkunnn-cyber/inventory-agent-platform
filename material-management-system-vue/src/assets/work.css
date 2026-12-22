@@ -4,7 +4,7 @@ body{margin:0;font-family:"Microsoft YaHei",system-ui,sans-serif}
 .workspace a{text-decoration:none;color:inherit}
 .workspace aside{background:#122442;color:#becbe3;position:fixed;inset:0 auto 0 0;width:212px;overflow:auto;scrollbar-width:thin;z-index:100}
 .workspace aside strong,.workspace aside a,.workspace header{display:flex;align-items:center;gap:12px}
-.workspace aside strong{font-size:18px;color:white;padding:20px}
+.workspace aside strong{font-size:17px;color:white;padding:20px 16px;gap:9px;white-space:nowrap}
 .workspace strong .el-icon{background:#306cf6;padding:6px;border-radius:9px}
 .workspace aside small{display:block;color:#879bbd;padding:19px 26px 8px;letter-spacing:1px}
 .workspace aside a{margin:3px 13px;padding:10px 14px;border-radius:7px}

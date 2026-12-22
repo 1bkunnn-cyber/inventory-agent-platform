@@ -80,10 +80,13 @@ async function run(role,width){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow '+page.url())
  }
  await page.goto('http://workspace.test/login')
+ assert.equal(await page.title(),'智能库存管理平台 · Inventory Agent Platform')
+ await page.locator('.login strong').filter({hasText:'智能库存管理平台'}).waitFor()
  await page.getByPlaceholder('请输入用户名').fill(account.username)
  await page.getByPlaceholder('请输入密码').fill('fixture-only')
  await button('登录').click()
  await page.getByText('库存概览').waitFor()
+ assert.equal((await page.locator('aside strong').innerText()).trim(),'智能库存管理平台')
  await page.locator('.cards b').first().getByText('21').waitFor()
  await fits()
  await navigate('领用申请')

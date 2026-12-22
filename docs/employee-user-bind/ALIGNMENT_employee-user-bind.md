@@ -1,7 +1,7 @@
 # ALIGNMENT: Employee-User 关联 + realName→position 重命名 + 个人中心增强
 
 ## 项目背景
-分布式应急物资管理系统（Spring Cloud Alibaba + Vue3），当前 User 和 Employee 完全独立无关联，User.realName 语义模糊，个人中心信息展示过于简陋。
+智能库存管理平台（Spring Cloud Alibaba + Vue3），当前 User 和 Employee 完全独立无关联，User.realName 语义模糊，个人中心信息展示过于简陋。
 
 ## 原始需求
 1. Employee 与 User 建立 1对1 关联（方案A：employees表加user_id）

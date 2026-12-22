@@ -1,6 +1,6 @@
-# 物资管理系统架构与代码审查
+# 智能库存管理平台架构与代码审查
 
-基线 main / a3effa8。覆盖 Maven 五模块、133 个 Java 文件的结构与关键调用点、Vue 路由与业务页面、SQL 快照、配置和本机启动方式。重点核对身份、库存、运输、文件和缓存。只读核实本机 MySQL 的出入库唯一索引与 CHECK 约束。下文的竞态为代码推演，未对旧库做写入或并发实验。文件名后为基线行号。
+本文记录早期架构审查，当前实现见[集成验收](portfolio.md)。覆盖 Maven 五模块、133 个 Java 文件的结构与关键调用点、Vue 路由与业务页面、SQL 快照、配置和本机启动方式。重点核对身份、库存、运输、文件和缓存。只读核实本机 MySQL 的出入库唯一索引与 CHECK 约束。下文的竞态为代码推演，未对旧库做写入或并发实验。文件名后为基线行号。
 
 ## 系统边界
 
@@ -18,7 +18,7 @@ flowchart LR
  S --> F[本地 uploads]
 ~~~
 
-- plugins/axios.js 指向 localhost:9999，router/index.js 71–114 约束页面。网关解析 JWT 并转发用户与角色。默认使用 Nacos 和 lb 路由，本机 start-local.ps1 用静态实例，关闭 Nacos、Sentinel 和自动改表。
+- plugins/axios.js 指向 localhost:9999，router/index.js 71–114 约束页面。网关解析 JWT 并转发用户与角色。默认使用 Nacos 和 lb 路由，早期本机启动脚本 用静态实例，关闭 Nacos、Sentinel 和自动改表。
 - 用户模块管账号、员工、部门与权限。物资模块管分类、库存、领用与出入库。系统模块同时管仓库、运输、车辆、公告、新闻、反馈和文件。mms-common 共享 JPA 实体、请求、DTO、异常、缓存和 Feign 接口。
 - MaterialApplicationServiceImpl:72 直接查用户，MaterialServiceImpl:53–56 查仓库，WarehouseRepository:11 反查物资，反馈又远程查用户。实体和数据库变动影响多个服务。先划分表的写入归属，跨域读取用 ID 和只读投影，保留库存事务边界。
 - Material 一行绑定一个仓库，物资编号唯一。若需要同一 SKU 多仓，拆分商品档案和按仓库、SKU 唯一的余额。禁止通过修改仓库直接转移有库存的物资。
@@ -63,7 +63,7 @@ TransportationRepository:10、TransportationAutoReleaseTask:27–39 按历史预
 |11 权限与绑定|FeedbackServiceImpl:111–128 为单次判断拉取全量权限。EmployeeServiceImpl:70–84 绑定先查后写，SQL 快照未见 employees.user_id 唯一。|按主体和动作查询，敏感操作依赖失败时拒绝。确认一对一规则后添加约束。|
 |12 查询|MaterialApplicationServiceImpl:42–49 全量读取后排序，MaterialApplication:60 起转换关联。多个列表 findAll。|分页投影，稳定排序，计数验证潜在 N+1。未实测耗时。|
 |13 配置|业务服务默认 ddl-auto=update，管理端点配置暴露全部，配置含数据库口令和 JWT 密钥项。GlobalExceptionHandler:39–52 将完整性异常统一报重复，通用异常返回原消息。|公开展示前移出并轮换使用过的凭据，仅用脱敏种子库，收窄管理端点。区分外键与重复，未知错误返回追踪号。|
-|14 测试与启动|未找到 Git 跟踪的 src/test、前端 spec/test 文件，package.json 无测试脚本。start-local.ps1 依赖旧目录 Redis，端口占用即跳过。|补隔离测试、迁移、就绪验证和退出机制。跳过测试的构建与健康检查无法证明业务正确。|
+|14 测试与启动|未找到 Git 跟踪的 src/test、前端 spec/test 文件，package.json 无测试脚本。早期启动脚本依赖旧目录 Redis，端口占用即跳过。|补隔离测试、迁移、就绪验证和退出机制。跳过测试的构建与健康检查无法证明业务正确。|
 
 ## 范围与决策
 

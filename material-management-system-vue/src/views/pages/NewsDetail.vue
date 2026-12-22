@@ -41,10 +41,11 @@ const router = useRouter();
 const newsStore = useNewsStore();
 
 const news = ref(null);
-const defaultImage = 'https://picsum.photos/400/200?random=0';
+const defaultImage = '/inventory-cover.svg';
 
 const handleImageError = (e: Event) => {
-  (e.target as HTMLImageElement).src = defaultImage;
+  const image = e.target as HTMLImageElement;
+  if (!image.src.endsWith(defaultImage)) image.src = defaultImage;
 };
 
 const formatDate = (date: string) => {

@@ -1,6 +1,6 @@
-# 物资管理系统 (MMS)
+# 智能库存管理平台 · Java 服务
 
-这是一个基于微服务架构的企业级物资管理系统，旨在提供全面的物资进销存管理、用户权限控制及系统配置功能。
+网关统一接入用户、系统和物资服务。物资服务在本地事务中完成审批、扣减与流水记账，并通过[库存助手](../docs/agent-runtime.md)提供查询、调查与领用草稿。
 
 ## 🚀 功能特性
 
@@ -15,7 +15,7 @@
 - **Java**: 21
 - **框架**: Spring Boot 3.2.5, Spring Cloud Alibaba 2023.0.1
 - **数据库**: MySQL, Redis
-- **ORM**: MyBatis Plus / JPA
+- **ORM**: JPA / JDBC
 - **服务发现与配置**: Nacos
 - **流量防护**: Sentinel
 - **网关**: Spring Cloud Gateway

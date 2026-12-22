@@ -11,9 +11,9 @@ export const useProjectStore = defineStore('project', {
   state: () => ({
 
     projectInfo: {
-      projectName: '常规应急物资管理系统',
+      projectName: '智能库存管理平台',
       projecVersion: '1.0.0',
-      projecDescription: '常规应急物资管理系统',
+      projecDescription: '库存对账、领用审批与智能助手',
 
     } as ProjectInfo,
   }),

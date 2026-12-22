@@ -1,4 +1,6 @@
 <script setup>
+import { useProjectStore } from '@/stores/project/project'
+const projectStore = useProjectStore()
 import {ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {useUserStore} from '@/stores/user'
@@ -20,8 +22,8 @@ async function login(){
 <template>
 <div class="login">
 <section>
- <strong><el-icon><Box/></el-icon> 物资管理系统</strong>
- <div><small>INVENTORY MANAGEMENT</small><h1>库存与领用工作台</h1></div>
+ <strong><el-icon><Box/></el-icon> {{ projectStore.getProjectName }}</strong>
+ <div><small>INVENTORY AGENT PLATFORM</small><h1>库存与领用工作台</h1></div>
  <svg viewBox="0 0 560 335" aria-hidden="true">
   <defs>
    <g id="crate" stroke="#254ea6" stroke-width="1.4" stroke-linejoin="round">
