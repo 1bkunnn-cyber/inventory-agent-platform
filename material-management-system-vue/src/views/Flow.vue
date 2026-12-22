@@ -1,16 +1,39 @@
 <script setup>
-import {ref,computed,onMounted} from 'vue'
+import {ref,computed,onMounted,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import api from '@/plugins/axios'
 import {statuses,timestamp} from '@/plugins/assistant'
+const ledger=ref(), plan=ref(), goal=ref(''), budget=ref(4), planKey=ref()
+watch([goal,budget],()=>planKey.value=null)
+function archive(x){
+ if(!window.confirm('确认撤下这份制度并停止检索？'))return
+ guard(async()=>{
+  await api.delete('/flow/studio/'+tenant.value.id+'/documents/'+x.id,{params:{revision:x.revision}})
+  article.value={restricted:false};matches.value=null
+  await load()
+ })
+}
+function investigate(){
+ guard(async()=>{
+   planKey.value ||= key()
+   const {data:result}=await api.post('/flow/studio/'+tenant.value.id+'/plan',
+    {goal:goal.value,maxSteps:budget.value,requestKey:planKey.value},{timeout:90000})
+   plan.value=result
+   planKey.value=null
+   data.value.plans=await request('@plans')
+ })
+}
+function inspect(resource,before){
+ guard(async()=>ledger.value=await request('resources/'+resource+'/ledger'+(before?'?before='+before:'')))
+}
 const page=useRoute().path, studio=page==='/studio', kb=page==='/knowledge'
 const tenants=ref([]), tenant=ref(), busy=ref(false), error=ref(''), name=ref('')
 const admin=computed(()=>tenant.value?.role==='ADMIN')
 const lead=computed(()=>admin.value||tenant.value?.role==='MANAGER')
 const roles={ADMIN:'管理员',MANAGER:'主管',MEMBER:'成员'}
 const types={TICKET:'服务工单',BOOKING:'空间预约',PURCHASE:'采购申请',STOCK:'物资领用'}
-const state={...statuses,PENDING:'待审批',APPROVED:'已批准',ASSIGNED:'已派单',REJECTED:'已驳回'}
+const state={QUEUED:'排队中',RUNNING:'执行中',...statuses,PENDING:'待审批',APPROVED:'已批准',ASSIGNED:'已派单',REJECTED:'已驳回'}
 const labels={APPROVE:'批准',REJECT:'驳回',ASSIGN:'派单',COMPLETE:'完成',CANCEL:'撤销'}
 const tools={policy:'制度检索',availability:'资源核验',orders:'业务查询',diagnose:'问题诊断',draft:'生成草稿'}
 const data=ref({}), tab=ref('documents'), q=ref(''), matches=ref(), audit=ref([])
@@ -20,6 +43,20 @@ const tabs=computed(()=>({documents:'业务单据',resources:'资源台账',...(
 const rows=computed(()=>(data.value[tab.value]||[]).filter(x=>!q.value||JSON.stringify(x).includes(q.value)||state[x.status]?.includes(q.value)))
 const active=computed(()=>data.value.workflows?.find(x=>x.id===workflow.value))
 const key=()=>Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+watch([()=>tenant.value?.id,()=>current.value?.id,()=>current.value?.status],([team,id,status],_,cleanup)=>{
+ if(!studio||!id||!['QUEUED','RUNNING'].includes(status))return
+ let live=true,timer
+ cleanup(()=>{live=false;clearTimeout(timer)})
+ async function poll(){
+  try{
+   const run=await request('@runs/'+id)
+   if(!live||tenant.value?.id!==team||current.value?.id!==id)return
+   Object.assign(current.value,run)
+   if(['QUEUED','RUNNING'].includes(run.status))timer=setTimeout(poll,1000)
+  }catch(e){if(live){current.value=null;error.value='无法读取执行进度，请刷新并检查成员权限'}}
+ }
+ timer=setTimeout(poll,500)
+})
 function reset(type='TICKET'){f.value={type,resourceId:null,quantity:1,slaHours:24,requestId:key()}}
 function choose(w){
  workflow.value=w?.id
@@ -51,7 +88,7 @@ async function request(path,body){
 }
 async function load(){
  if(!tenant.value)return
- const paths=studio?['resources','@workflows','@runs']:kb?['@documents']:Object.keys(tabs.value)
+ const paths=studio?['resources','@workflows','@runs','@plans']:kb?['@documents']:Object.keys(tabs.value)
  await Promise.all(paths.map(async p=>{
  try{data.value[p.replace('@','')]=await request(p)}
  catch(e){if(['events','members'].includes(p)&&e.response?.status===403)return;throw e}
@@ -66,7 +103,7 @@ async function switchTeam(t){
  if(t)sessionStorage.setItem('flowTeam',t.id)
  data.value={};tab.value='documents';q.value='';matches.value=null;article.value={restricted:false}
  resource.value={kind:'STOCK',total:1};member.value={role:'MEMBER'}
- selected.value=current.value=null;choose()
+ selected.value=current.value=ledger.value=plan.value=null;goal.value='';choose()
  await load()
 }
 async function init(id=sessionStorage.getItem('flowTeam')){
@@ -82,7 +119,7 @@ function save(path,body){
  if(path==='documents')reset()
  if(path==='@documents'){article.value={restricted:false};matches.value=null}
  if(path==='@workflows')workflow.value=result.id
- if(path.startsWith('@runs'))current.value=result
+ if(path.startsWith('@runs')){current.value=result;f.value.requestId=key()}
  selected.value=null
  await load()
  })
@@ -90,7 +127,7 @@ function save(path,body){
 function submit(){
  const {type,title,note,slaHours,requestId,resourceId,quantity,startAt,endAt}=f.value
  const fields=type==='TICKET'?{}:type==='BOOKING'?{resourceId,startAt,endAt}:{resourceId,quantity}
- if(studio)save('@runs',{workflowId:workflow.value,message:title,requestKey:requestId,kind:type==='AUTO'?undefined:type,...fields})
+ if(studio)save('@runs?async=true',{workflowId:workflow.value,message:title,requestKey:requestId,kind:type==='AUTO'?undefined:type,...fields})
  else save('documents',{title,type,note,slaHours,requestId,...fields})
 }
 function openDoc(d){
@@ -128,27 +165,44 @@ function publish(){
 <form @submit.prevent="guard(async()=>matches=await request('@search?q='+encodeURIComponent(q)))"><input required v-model.trim="q" placeholder="搜索团队制度和流程"><button class="primary">检索</button><button type="button" @click="matches=null;q=''">全部文档</button></form>
 <article v-for="x in matches||data.documents" :key="x.id">
 <b>{{x.title}}</b> <small>{{x.source||'版本 '+x.revision}} {{x.restricted?' · 受限':''}} {{x.score!=null?'相关度 '+x.score:''}}</small>
-<p>{{x.text||x.body}}</p><button v-if="lead&&!matches" @click="article={...x}">编辑</button></article>
+<p>{{x.text||x.body}}</p><button v-if="admin&&!matches" @click="article={...x}">编辑</button> <button v-if="admin&&!matches" @click="archive(x)">撤下</button></article>
 <p v-if="!(matches||data.documents)?.length">暂无文档</p>
 </section>
-<section class="panel" v-if="lead"><h3>{{article.id?'修订文档':'新建文档'}}</h3>
+<section class="panel" v-if="admin"><h3>{{article.id?'修订文档':'新建文档'}}</h3>
 <form class="stack" @submit.prevent="save('@documents',article)">
 <input required placeholder="标题" v-model.trim="article.title"><textarea rows="10" required placeholder="输入正文" v-model.trim="article.body"/>
-<label><input type="checkbox" v-model="article.restricted"> 仅主管可见</label>
+<label><input type="checkbox" v-model="article.restricted"> 仅租户管理员可见</label>
 <button class="primary">保存版本</button><button type="button" @click="article={restricted:false}">清空</button></form></section>
 </template>
 <template v-else>
 <section class="panel">
 <template v-if="studio">
+<details class="research">
+<summary>多智能体调查 · 规划、取证与复核</summary>
+<form class="stack" @submit.prevent="investigate">
+<textarea rows="2" required maxlength="500" v-model.trim="goal" placeholder="例如：结合库存、在途采购和领用制度，评估是否需要补货"/>
+<label>最多执行 <input type="number" min="1" max="6" v-model.number="budget" required> 步</label>
+<button class="primary">开始调查</button>
+</form>
+<select v-if="data.plans?.length" aria-label="调查历史" v-model="plan"><option v-for="item in data.plans" :key="item.id" :value="item">{{item.goal}}</option></select>
+<article v-if="plan" data-testid="plan-result">
+<b>{{plan.status==='approved'?'复核通过':'需要人工核对'}} · {{plan.mode}}</b>
+<p>{{plan.answer}}</p>
+<small>{{plan.steps}} 步 · 模型选择 {{plan.modelCalls}} 次 · {{plan.stopReason}}</small>
+<ol><li v-for="step in plan.trace"><b>{{step.agent}} · {{step.action}}</b><p>{{step.observation}}</p></li></ol>
+<p>复核意见　{{plan.review}}</p>
+<details><summary>查看证据（{{plan.evidence?.length}}）</summary>
+<p v-for="e in plan.evidence">{{e.id}} · {{e.tool}}　{{e.content}}</p></details>
+</article></details>
 <h3>工作流编排</h3>
 <select aria-label="工作流" :value="workflow" @change="choose(data.workflows[$event.target.selectedIndex])"><option v-for="w in data.workflows" :value="w.id">{{w.name}} · v{{w.version}}</option></select>
 <div class="canvas">
 <div v-for="(node,i) in graph.nodes" class="node" :key="node.id">
 <small>{{node.after.length?'↓ '+node.after.join(' + '):'输入'}} </small>
-<div><b>{{tools[node.tool]}}</b> · {{node.id}} <button v-if="lead" @click="remove(node.id)">移除</button></div>
-<details v-if="lead&&i"><summary>连接前置节点</summary><label v-for="prev in graph.nodes.slice(0,i)"><input type="checkbox" v-model="node.after" :value="prev.id">{{tools[prev.tool]}} · {{prev.id}}</label></details>
+<div><b>{{tools[node.tool]}}</b> · {{node.id}} <button v-if="admin" @click="remove(node.id)">移除</button></div>
+<details v-if="admin&&i"><summary>连接前置节点</summary><label v-for="prev in graph.nodes.slice(0,i)"><input type="checkbox" v-model="node.after" :value="prev.id">{{tools[prev.tool]}} · {{prev.id}}</label></details>
 </div></div>
-<template v-if="lead">
+<template v-if="admin">
 <div class="bar"><button v-for="(label,t) in tools" @click="add(t)">＋{{label}}</button></div>
 <form @submit.prevent="publish"><input required placeholder="流程名称" v-model.trim="graph.name"><button>{{['support','purchase','analysis'].includes(graph.id)?'发布副本':'发布版本'}}</button>
 <button type="button" @click="choose()">新建</button>
@@ -173,7 +227,14 @@ function publish(){
 <input v-if="actions(d).includes('ASSIGN')" type="number" min="1" placeholder="处理人 ID" v-model.number="decision.assigneeId">
 <button v-for="action in actions(d)" @click="save('documents/'+d.id+'/actions',{...decision,action})">{{labels[action]}}</button>
 </div></div></template>
-<template v-if="tab==='resources'">#{{d.id}} · {{d.name}} · {{d.kind==='ROOM'?'空间':'库存'}} · 总量 {{d.total}} / 预留 {{d.reserved}}</template>
+<template v-if="tab==='resources'">#{{d.id}} · {{d.name}} · {{d.kind==='ROOM'?'空间':'库存'}} · 总量 {{d.total}} / 预留 {{d.reserved}}
+<button v-if="admin&&d.kind==='STOCK'" @click="inspect(d.id)">库存对账</button>
+<div v-if="ledger?.balance.id===d.id">
+<p>期初 {{ledger.balance.opening}} · 账面 {{ledger.balance.expected}} · 实存 {{ledger.balance.total}} · 单据冻结 {{ledger.balance.expectedReserved}}</p>
+<b>{{ledger.balance.total===ledger.balance.expected&&ledger.balance.reserved===ledger.balance.expectedReserved?'账实一致':'存在差异，请核查流水'}}</b>
+<p v-for="e in ledger.entries">单据 #{{e.documentId}}　{{e.delta>0?'+':''}}{{e.delta}}　{{e.postedAt}}</p>
+<button v-if="ledger.entries.length===50" @click="inspect(d.id,ledger.entries.at(-1).documentId)">更早单据</button>
+</div></template>
 <template v-if="tab==='members'">#{{d.userId}} · {{d.org}} · {{roles[d.role]}}</template>
 <template v-if="tab==='inbox'">{{timestamp(d.createdAt)}} · #{{d.documentId}} {{d.title}} · {{labels[d.action]||d.action}}</template><template v-if="tab==='events'">事件 #{{d.id}} · 单据 #{{d.documentId}} · {{d.status}} · 尝试 {{d.attempts}} 次 <button v-if="admin&&d.status==='FAILED'" @click="save('events/'+d.id+'/retry',{})">重试</button></template>
 </article>
@@ -197,7 +258,9 @@ function publish(){
 <select v-if="data.runs?.length" v-model="current" aria-label="运行记录"><option v-for="r in data.runs" :value="r">{{state[r.status]}} · {{r.message}}</option></select>
 <article v-if="current">
 <b>{{current.workflowId}} · v{{current.version}} · {{state[current.status]}}</b>
-<p v-if="current.model">{{current.model}} · {{current.mode}}</p><p v-for="step in current.steps">{{tools[step.tool]}} · {{step.result}} · {{step.durationMs}} ms</p>
+<p v-if="current.worker">执行节点 {{current.worker}} · 第 {{current.attempt}} 次领取</p>
+<p v-if="current.error" role="alert">{{current.error}}</p>
+<p v-if="current.model">{{current.model}} · {{current.mode}}</p><p v-for="step in current.steps">{{step.wave?'第 '+step.wave+' 批 · ':''}}{{tools[step.tool]}} · {{step.result}} · {{step.durationMs}} ms</p>
 <template v-if="current.draft"><h4>单据草稿</h4><p v-for="(v,k) in current.draft">{{k}}　{{v}}</p></template>
 <div class="bar" v-if="current.status==='WAITING_CONFIRMATION'">
 <button class="primary" @click="save('@runs/'+current.id+'/confirm',{})">确认创建单据</button><button @click="save('@runs/'+current.id+'/cancel',{})">取消</button></div>
@@ -209,6 +272,11 @@ function publish(){
 </template></fieldset></div>
 </template>
 <style scoped>
+.research{border-bottom:1px solid #d8e2ee;padding:0 0 16px;margin-bottom:18px}
+.research summary{color:#2156ac;cursor:pointer;font-weight:600}
+.research form{margin:16px 0}
+.research li{border-left:2px solid #b4ceff;padding-left:12px;margin-bottom:10px}
+.research select{max-width:100%}
 .flow{overflow-wrap:anywhere;line-height:1.6}
 fieldset{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(310px,1fr);gap:20px;align-items:start;padding:0;border:0;min-width:0;margin:0}
 .bar,form{display:flex;align-items:center;flex-wrap:wrap;gap:10px}

@@ -1,0 +1,68 @@
+package org.mms.studio;
+
+import org.junit.jupiter.api.Test;
+import org.mms.ai.ModelGateway;
+import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.mms.flow.FlowService;
+import org.mms.security.CurrentUser;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+class PlanningLoopTest {
+    @Test void feedbackAndReview() throws Exception {
+        var model=mock(ModelGateway.class);
+        var answers=new ArrayDeque<>(List.of("availability","shortages","finish","escalate"));
+        when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->{
+            String next=answers.remove();
+            if(next.equals("shortages")){
+                assertTrue(inv.<String>getArgument(1).contains("zero"));
+                assertFalse(inv.<List<String>>getArgument(2).contains("availability"));
+            }
+            assertTrue(inv.<List<String>>getArgument(2).contains(next));
+            return new ModelGateway.Selection(next,"openai","test",5);
+        });
+        var result=new PlanningLoop(model,7).run("库存",5,t->"zero");
+        assertEquals(2,result.steps());
+        assertEquals(4,result.modelCalls());
+        assertEquals("needs_review",result.status());
+    }
+    @Test void incompleteAtBudget() throws Exception {
+        var model=mock(ModelGateway.class);
+        when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->
+            new ModelGateway.Selection(inv.<List<String>>getArgument(2).getFirst(),"offline","rules",0));
+        var result=new PlanningLoop(model,7).run("库存和订单",1,t->"zero");
+        assertEquals("step_budget",result.stopReason());
+        assertEquals("needs_review",result.status());
+        assertEquals(0,result.modelCalls());
+    }
+    @Test void concurrentReplay() throws Exception {
+        var db=new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1"));
+        db.execute("create table fm_definition(tenant_id bigint,category varchar,uid varchar,revision int)");
+        db.execute("create table fm_plan(tenant_id bigint,actor bigint,request_key varchar,scope_hash varchar,fingerprint varchar,payload varchar,created_ms bigint,owner_id varchar,lease_ms bigint,primary key(tenant_id,actor,request_key))");
+        var user=mock(CurrentUser.class);
+        var flow=mock(FlowService.class);
+        var model=mock(ModelGateway.class);
+        when(user.id()).thenReturn(7L);
+        when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","ADMIN","org","HQ")));
+        when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->{
+            Thread.sleep(100);
+            return new ModelGateway.Selection(inv.<List<String>>getArgument(2).getFirst(),"offline","rules",0);
+        });
+        var api=new PlanningController(user,flow,null,db,new ObjectMapper(),model);
+        var req=new PlanningController.Request("库存",1,"abc");
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var first=pool.submit(()->api.plan(1,req));
+            var other=pool.submit(()->api.plan(1,req));
+            assertEquals(first.get(),other.get());
+            assertEquals(first.get(),api.history(1).getFirst());
+        }
+        verify(flow,times(1)).resources(7,1);
+        db.update("insert into fm_definition values(1,'kb','doc',1)");
+        assertTrue(api.history(1).isEmpty());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->api.plan(1,req));
+    }
+}

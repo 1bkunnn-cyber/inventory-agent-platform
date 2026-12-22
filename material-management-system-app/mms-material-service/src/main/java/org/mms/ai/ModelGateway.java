@@ -32,7 +32,17 @@ public class ModelGateway {
                 .filter(p->enabled && !p.url.isBlank() && !p.model.isBlank()).toList();
     }
 
-    private synchronized boolean reserve(long actor) {
+    private ModelBudget shared;
+    @org.springframework.beans.factory.annotation.Autowired
+    void useSharedBudget(ModelBudget shared) { this.shared=shared; }
+
+    private boolean reserve(long actor) {
+        if(shared!=null)return shared.reserve(actor,rpm);
+        return standalone(actor);
+    }
+
+    // Only used by standalone unit tests without Spring.
+    private synchronized boolean standalone(long actor) {
         long now=System.currentTimeMillis()/60000;
         if(window!=now) { usage.clear(); window=now; }
         return usage.merge(actor,1,Integer::sum)<=rpm;

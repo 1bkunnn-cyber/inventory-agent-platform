@@ -89,8 +89,10 @@ if($LocalModel -and (Test-Path "$root/logs/flowmind/venv/Scripts/python.exe") -a
     if($LASTEXITCODE){throw 'Install ai/knowledge/requirements.txt into logs/flowmind/venv'}
     $env:FLOW_ENCODER="$root/logs/flowmind/encoder"
 }
+$priorIndex=$env:FLOW_INDEX_PATH
+$env:FLOW_INDEX_PATH="$logs/$database.sqlite3"
 try { Start-DemoProcess knowledge $python 'search.py' "$root/ai/knowledge" }
-finally { $env:FLOW_ENCODER=$null }
+finally { $env:FLOW_ENCODER=$null; $env:FLOW_INDEX_PATH=$priorIndex }
 $ready=$false
 for($attempt=0;$attempt -lt 30;$attempt++){
     try { $null=Invoke-RestMethod http://127.0.0.1:18765/health -TimeoutSec 2 -ErrorAction Stop; $ready=$true; break }

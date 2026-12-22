@@ -87,11 +87,11 @@ def chunks(extra,manager):
             yield dict(id=uid,title=d['title'],text=text,source=f"{d['title']} · v{d['revision']} §{i//420+1}",
                        embedding=vector(terms(d['title']+' '+text)))
 
-def search(query,manager,extra=None):
+def search(query,manager,extra=None,stored=None):
     docs=[x for x in DOCS if manager or not x['private']]
     # Tenant policies and the legacy inventory manual have different reservation rules.
     if extra is not None:docs=[]
-    custom=list(chunks(extra or (),manager))
+    custom=stored if stored is not None else list(chunks(extra or (),manager))
     if not docs and not custom:return []
     query=re.sub(r'^手册规定[：:]','',query)
     q=set(terms(query))
@@ -104,13 +104,16 @@ def search(query,manager,extra=None):
             sim=dict(db.execute("""SELECT id,1-(embedding <=> %s::vector) FROM handbook
                    WHERE NOT restricted OR %s ORDER BY 2 DESC LIMIT 24""",(str(v),manager)))
     for d in (custom if DSN else docs+custom):
-        sim[d['id']]=sum(a*b for a,b in zip(v,d['embedding']))
+        sim[d['id']]=d['similarity'] if stored is not None else sum(a*b for a,b in zip(v,d['embedding']))
     docs+=custom
     tokens={d['id']:Counter(terms(d['title']+' '+d['text']+' '+(HEADINGS.get(d['title'],'') if extra is None else ''))) for d in docs}
     df=Counter(t for words in tokens.values() for t in words)
     result=[]
     dense={}
-    if ENCODER:
+    if ENCODER and stored is not None:
+        dense=sim
+        sim={}
+    elif ENCODER:
         query_embedding=encode(query)
         dense={d['id']:float(query_embedding@encode(d['title']+' '+d['text'])) for d in docs}
     # A policy mentioning the same subject is not evidence for an unrelated
@@ -136,6 +139,39 @@ def search(query,manager,extra=None):
         result.append(dict(score=score,**{k:d[k] for k in ['id','title','text','source']}))
     return sorted(result,key=lambda d:(-d['score'],d['id']))[:5]
 
+def fingerprint():
+    if not ENCODER:return "hash-v1"
+    h=hashlib.sha256()
+    for name in ("model_quantized.onnx","tokenizer.json"):
+        with (Path(ENCODER)/name).open("rb") as stream:
+            for block in iter(lambda:stream.read(1048576),b""):h.update(block)
+    return h.hexdigest()
+
+MODEL_ID=fingerprint()
+
+def prepare(doc):
+    for d in chunks([doc],True):
+        embedding=d.pop("embedding")
+        if ENCODER:embedding=encode(d["title"]+" "+d["text"]).tolist()
+        yield d,embedding
+
+def tenant_request(path,req):
+    import tenant_index
+    tenant=req["tenant"]
+    if type(tenant) is not int or tenant<=0:raise ValueError()
+    if path=="/tenant/index":
+        tenant_index.update(tenant,json.loads(req["payload"]),MODEL_ID,prepare)
+        return {"ok":True}
+    query=req["query"]
+    if not isinstance(query,str) or len(query)>1000:raise ValueError()
+    query=re.sub(r'^手册规定[：:]','',query)
+    if not terms(query):return {"hits":[]}
+    admin=req.get("manager") is True
+    missing,docs=tenant_index.lookup(tenant,req["revisions"],admin,MODEL_ID,
+        lambda:encode(query).tolist() if ENCODER else vector(set(terms(query))))
+    if missing:return {"missing":missing}
+    return {"hits":search(query,admin,[],docs)}
+
 class Handler(BaseHTTPRequestHandler):
     def send_json(self,result):
         data=json.dumps(result,ensure_ascii=False).encode()
@@ -146,18 +182,21 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
     def do_GET(self):
         if self.path!='/health':return self.send_error(404)
-        self.send_json(dict(store='pgvector' if DSN else 'memory',chunks=len(DOCS),encoder='bge-small-zh' if ENCODER else 'hash'))
+        self.send_json(dict(store='pgvector' if DSN else 'sqlite',chunks=len(DOCS),encoder='bge-small-zh' if ENCODER else 'hash'))
     def do_POST(self):
-        if self.path!='/search':return self.send_error(404)
+        if self.path not in ('/search','/tenant/search','/tenant/index'):return self.send_error(404)
         try:
             n=int(self.headers.get('Content-Length',0))
             if not 0<n<=4000000:raise ValueError()
             req=json.loads(self.rfile.read(n))
+            if self.path!='/search':return self.send_json(tenant_request(self.path,req))
             if not isinstance(req['query'],str) or len(req['query'])>1000:raise ValueError()
             self.send_json(search(req['query'],req.get('manager') is True,req.get('documents')))
         except (ValueError,KeyError,TypeError):self.send_error(400)
         except Exception:self.send_error(503)
     def log_message(self,*args):pass
 if __name__=='__main__':
+    import tenant_index
     index()
+    tenant_index.init()
     ThreadingHTTPServer((os.getenv('KB_BIND','127.0.0.1'),18765),Handler).serve_forever()

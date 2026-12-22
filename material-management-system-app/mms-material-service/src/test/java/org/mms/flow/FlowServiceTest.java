@@ -22,6 +22,8 @@ class FlowServiceTest {
             .replace("IF(username='manager','ADMIN','MEMBER')","case when username='manager' then 'ADMIN' else 'MEMBER' end")
             .replaceAll(" ENGINE=InnoDB[^;]*","");
         for(String s:sql.split(";")) if(!s.isBlank()) db.execute(s);
+        String ledger=Files.readString(Path.of("../../demo/V11__ledger.sql")).replaceAll(" ENGINE=InnoDB","");
+        for(String s:ledger.split(";")) if(!s.isBlank()) db.execute(s);
     }
     Map<String,Object> open(String type,String key) {
         return f.create(2,1,Map.of("title","申请","type",type,"resourceId",1,"quantity",60,"requestId",key));
@@ -53,6 +55,8 @@ class FlowServiceTest {
         act(1,p,1,"APPROVE");
         act(1,p,2,"COMPLETE");
         act(1,p,2,"COMPLETE");
+        assertEquals(1,((List<?>)f.ledger(1,1,1,Long.MAX_VALUE).get("entries")).size());
+        assertThrows(ResponseStatusException.class,()->f.ledger(2,1,1,Long.MAX_VALUE));
         assertEquals(160L,f.resources(2,1).get(0).get("total"));
         assertThrows(ResponseStatusException.class,()->f.documents(2,99));
     }

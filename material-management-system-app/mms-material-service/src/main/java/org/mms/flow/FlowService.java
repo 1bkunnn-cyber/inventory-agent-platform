@@ -125,7 +125,26 @@ public class FlowService {
         valid(Set.of("ROOM","STOCK").contains(kind),"未知资源类型");
         long total=kind.equals("ROOM")?1:number(b,"total",0,1000000000);
         long id=insert("insert into flow_resource(tenantId,name,kind,total) values(?,?,?,?)",t,field(b,"name",100),kind,total);
+        if(kind.equals("STOCK"))
+            db.update("insert into flow_balance(tenantId,resourceId,opening) values(?,?,?)",t,id,total);
         return one("select * from flow_resource where tenantId=? and id=?",t,id);
+    }
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String,Object> ledger(long u,long t,long resource,long before) {
+        require(actor(u,t,false).admin());
+        var row=one("""
+            select r.id,r.name,r.total,r.reserved,b.opening,
+              b.opening+coalesce((select sum(delta) from flow_movement where tenantId=r.tenantId and resourceId=r.id),0) expected,
+              coalesce((select sum(quantity) from flow_doc where tenantId=r.tenantId and resourceId=r.id
+                and type='STOCK' and status in ('PENDING','APPROVED')),0) expectedReserved
+            from flow_resource r join flow_balance b on b.tenantId=r.tenantId and b.resourceId=r.id
+            where r.tenantId=? and r.id=?
+            """,t,resource);
+        var entries=db.queryForList("""
+            select documentId,actorId,delta,postedAt from flow_movement
+            where tenantId=? and resourceId=? and documentId<? order by documentId desc limit 50
+            """,t,resource,before);
+        return Map.of("balance",row,"entries",entries);
     }
     private static final String DOC="select *,case when dueAt<current_timestamp and status in ('PENDING','APPROVED','ASSIGNED') then 1 else 0 end overdue from flow_doc where tenantId=?";
     private static Map<String,Object> format(Map<String,Object> d) {
@@ -263,6 +282,11 @@ public class FlowService {
             default -> throw new ResponseStatusException(BAD_REQUEST,"未知操作");
         };
         boolean done=next.equals("COMPLETED");
+        if(done && (type.equals("STOCK") || type.equals("PURCHASE"))){
+            long delta=((Number)qty).longValue()*(type.equals("STOCK")?-1:1);
+            db.update("insert into flow_movement(tenantId,resourceId,documentId,actorId,delta) values(?,?,?,?,?)",
+                a.tenant,resource,id,a.id,delta);
+        }
         if(type.equals("STOCK") && (done || next.equals("CANCELLED") || next.equals("REJECTED")))
             check(db.update("update flow_resource set reserved=reserved-?,total=total-? where tenantId=? and id=? and reserved>=?",qty,done?qty:0,a.tenant,resource,qty)==1,"预占异常");
         if(type.equals("PURCHASE") && done)

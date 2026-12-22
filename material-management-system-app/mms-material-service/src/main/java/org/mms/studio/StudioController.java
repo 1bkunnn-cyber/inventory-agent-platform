@@ -28,6 +28,7 @@ public class StudioController {
     private final ModelGateway models;
     private final MeterRegistry metrics;
     private final TenantSearch search;
+    private final StudioQueue queue;
     private static final Set<String> TOOLS=Set.of("policy","availability","orders","diagnose","draft");
     private static final Map<String,String> TEMPLATES=Map.of("support","设备报修与服务台","purchase","采购缺口分析","analysis","运营概览");
     record Node(String id,String tool,List<String> after){}
@@ -61,9 +62,20 @@ public class StudioController {
         return scope(tenant).startsWith("ADMIN:");
     }
     private String scope(long tenant){
-        var member=flow.tenants(user.id()).stream().filter(t->String.valueOf(tenant).equals(String.valueOf(t.get("id"))))
+        return scope(tenant,user.id());
+    }
+    private String scope(long tenant,long actor){
+        var member=flow.tenants(actor).stream().filter(t->String.valueOf(tenant).equals(String.valueOf(t.get("id"))))
             .findFirst().orElseThrow(()->new ResponseStatusException(FORBIDDEN));
-        return member.get("role")+":"+member.get("org");
+        String access=member.get("role")+":"+member.get("org");
+        var revisions=db.query("""
+            SELECT uid,MAX(revision) FROM fm_definition
+            WHERE tenant_id=? AND category='kb' GROUP BY uid ORDER BY uid
+            """,(r,i)->r.getString(1)+"@"+r.getInt(2),tenant);
+        try{
+            return access+":"+HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(encode(revisions).getBytes(StandardCharsets.UTF_8)));
+        }catch(java.security.NoSuchAlgorithmException ex){throw new IllegalStateException(ex);}
     }
     private String encode(Object data){
         try{return json.writeValueAsString(data);}catch(Exception e){throw new IllegalStateException(e);}
@@ -105,8 +117,16 @@ public class StudioController {
     }
     @GetMapping("/documents")
     public List<Map<String,Object>> documents(@PathVariable("tenant") long t){
-        boolean privileged=admin(t);
-        return latest(t,"kb").stream().filter(d->privileged || Boolean.FALSE.equals(d.get("restricted"))).toList();
+        return visibleDocuments(t,admin(t));
+    }
+    private List<Map<String,Object>> visibleDocuments(long t,boolean privileged){
+        return latest(t,"kb").stream().filter(d->!Boolean.TRUE.equals(d.get("deleted")))
+            .filter(d->privileged || Boolean.FALSE.equals(d.get("restricted"))).toList();
+    }
+    @DeleteMapping("/documents/{id}")
+    public Map<String,Object> deleteDocument(@PathVariable("tenant") long t,@PathVariable("id") String id,
+                                              @RequestParam("revision") int revision){
+        return publish(t,"kb",Map.of("id",id,"revision",revision),Map.of("deleted",true,"restricted",true));
     }
     @PostMapping("/documents")
     public Map<String,Object> saveDocument(@PathVariable("tenant") long t,@RequestBody Map<String,Object> body){
@@ -116,7 +136,7 @@ public class StudioController {
     @GetMapping("/search")
     public List<Map<String,Object>> query(@PathVariable("tenant") long t,@RequestParam("q") String q){
         require(!q.isBlank() && q.length()<=1000,"请检查检索内容");
-        return search.find(q,documents(t),admin(t));
+        return search.find(t,q,admin(t));
     }
     @GetMapping("/workflows")
     public List<Map<String,Object>> workflows(@PathVariable("tenant") long t){
@@ -169,11 +189,21 @@ public class StudioController {
                 return saved;
             },t,actor,key).stream().findFirst().orElse(null);
     }
+    @GetMapping("/runs/{id}")
+    public Map<String,Object> detail(@PathVariable("tenant") long t,@PathVariable("id") String id){
+        String access=scope(t);
+        return db.query("SELECT payload FROM fm_execution WHERE tenant_id=? AND actor=? AND uid=?",
+            (r,i)->decode(r.getString(1)),t,user.id(),id).stream()
+            .filter(run->access.equals(run.get("scope"))).findFirst()
+            .orElseThrow(()->new ResponseStatusException(NOT_FOUND));
+    }
+
     @PostMapping("/runs")
-    public Map<String,Object> run(@PathVariable("tenant") long t,@RequestBody Map<String,Object> body) throws Exception{
+    public Map<String,Object> run(@PathVariable("tenant") long t,@RequestBody Map<String,Object> body,
+            @RequestParam(value="async",defaultValue="false") boolean async) throws Exception{
         long actor=user.id();
         String access=scope(t);
-        boolean privileged=access.startsWith("ADMIN:");
+
         String key=text(body,"requestKey",96);
         require(key.matches("[!-~]+"),"请求键无效");
         String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
@@ -186,16 +216,100 @@ public class StudioController {
         String id=UUID.randomUUID().toString();
         Map<String,Object> result=new LinkedHashMap<>(Map.of("id",id,"workflowId",workflow,"version",spec.get("version"),
             "scope",access,"message",message,"status","COMPLETED","mode","offline","tokens",0));
-        List<Map<String,Object>> steps=new ArrayList<>();
+        var graph=nodes(spec);
+        result.put("steps",List.of());
+        if(async){
+            result.put("status","QUEUED");
+            result.put("attempt",0);
+            try{
+                queue.enqueue(id,t,actor,key,hash,encode(result),encode(Map.of("nodes",graph,"body",body)));
+            }catch(DuplicateKeyException ex){return replay(t,actor,key,hash);}
+            return result;
+        }
+        execute(t,actor,body,graph,result,new Investigation(),null);
+        try{
+            db.update("INSERT INTO fm_execution(uid,tenant_id,actor,request_key,fingerprint,payload,created_ms) VALUES(?,?,?,?,?,?,?)",
+                id,t,actor,key,hash,encode(result),System.currentTimeMillis());
+        }catch(DuplicateKeyException e){return replay(t,actor,key,hash);}
+        return result;
+    }
+
+    void process(StudioQueue.Job job){
+        var result=decode(job.payload());
+        result.put("attempt",job.epoch());
+        result.put("worker",job.worker());
+        boolean exhausted=job.epoch()>3;
+        result.put("status",exhausted?"FAILED":"RUNNING");
+        if(!queue.save(job,encode(result),job.checkpoint(),
+            exhausted?StudioQueue.Outcome.DONE:StudioQueue.Outcome.PROGRESS) || exhausted)return;
+        try{
+            var input=decode(job.input());
+            var state=json.convertValue(decode(job.checkpoint()),Investigation.class);
+            execute(job.tenant(),job.actor(),json.convertValue(input.get("body"),new TypeReference<>(){}),
+                nodes(input),result,state,job);
+        }catch(RuntimeException ex){
+            boolean retry=job.epoch()<3 && !(ex instanceof ResponseStatusException r && r.getStatusCode().is4xxClientError());
+            // A failed checkpoint must never publish uncommitted steps.
+            queue.save(job,null,null,retry?StudioQueue.Outcome.RETRY:StudioQueue.Outcome.DONE);
+        }
+    }
+
+    private record Step(Node node,String answer,long millis,Investigation state,Map<String,Object> updates){}
+
+    private void execute(long t,long actor,Map<String,Object> body,List<Node> graph,Map<String,Object> result,
+                         Investigation state,StudioQueue.Job job){
         long begin=System.nanoTime();
-        var state=new Investigation();
-        for(Node node:nodes(spec)){
+        List<Map<String,Object>> steps=json.convertValue(result.get("steps"),new TypeReference<>(){});
+        result.put("steps",steps);
+        var done=new HashSet<String>();
+        steps.forEach(step->done.add(step.get("node").toString()));
+        while(done.size()<graph.size()){
+            if(!scope(t,actor).equals(result.get("scope")))throw new ResponseStatusException(FORBIDDEN);
             if(System.nanoTime()-begin>30_000_000_000L)throw new ResponseStatusException(GATEWAY_TIMEOUT);
+            var ready=graph.stream().filter(n->!done.contains(n.id()) && done.containsAll(n.after()) &&
+                (!"draft".equals(n.tool()) || done.size()==graph.size()-1)).toList();
+            if(ready.isEmpty())throw new IllegalStateException();
+            state.wave++;
+            // Siblings read one snapshot. Merge in graph order only after the wave succeeds.
+            try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+                var futures=ready.stream().map(node->java.util.concurrent.CompletableFuture.supplyAsync(
+                    ()->step(t,actor,body,result,new Investigation(state),node),pool)).toList();
+                List<Step> completed;
+                try{completed=futures.stream().map(java.util.concurrent.CompletableFuture::join).toList();}
+                catch(java.util.concurrent.CompletionException ex){
+                    if(ex.getCause() instanceof RuntimeException cause)throw cause;
+                    throw ex;
+                }
+                if(!scope(t,actor).equals(result.get("scope")))throw new ResponseStatusException(FORBIDDEN);
+                for(var step:completed){
+                    var node=step.node();
+                    switch(node.tool()){
+                        case "availability" -> state.resources=step.state().resources;
+                        case "orders" -> state.orders=step.state().orders;
+                        case "diagnose" -> state.kind=step.state().kind;
+                    }
+                    result.putAll(step.updates());
+                    steps.add(Map.of("node",node.id(),"tool",node.tool(),"result",step.answer(),
+                        "durationMs",step.millis(),"wave",state.wave,"attempt",job==null?1L:job.epoch()));
+                    done.add(node.id());
+                }
+            }
+            result.put("durationMs",(System.nanoTime()-begin)/1000000);
+            boolean finished=done.size()==graph.size();
+            if(finished)result.put("status",result.containsKey("draft")?"WAITING_CONFIRMATION":"COMPLETED");
+            if(job!=null && !queue.save(job,encode(result),encode(state),
+                finished?StudioQueue.Outcome.DONE:StudioQueue.Outcome.PROGRESS))return;
+        }
+    }
+
+    private Step step(long t,long actor,Map<String,Object> body,Map<String,Object> run,Investigation state,Node node){
+            String message=run.get("message").toString(),workflow=run.get("workflowId").toString(),id=run.get("id").toString();
+            var result=new LinkedHashMap<String,Object>();
             long tick=System.nanoTime();
             String answer;
             switch(node.tool()){
                 case "policy" -> {
-                    var hits=query(t,message);
+                    var hits=search.find(t,message,scope(t,actor).startsWith("ADMIN:"));
                     answer=hits.isEmpty()?"未检索到足够的制度依据，请向管理员核实":hits.stream().limit(2)
                         .map(h->h.get("source")+" · "+h.get("text")).collect(Collectors.joining("\n"));
                 }
@@ -217,7 +331,12 @@ public class StudioController {
                     var choices=new ArrayList<>(List.of("service_ticket","purchase_gap","booking","stock_request"));
                     if("analysis".equals(workflow))choices.clear();
                     if(!choices.isEmpty() && body.get("kind")==null && !"purchase".equals(workflow)){
-                        var select=models.choose(actor,message,choices);
+                        ModelGateway.Selection select;
+                        try{select=models.choose(actor,message,choices);}
+                        catch(InterruptedException ex){
+                            Thread.currentThread().interrupt();
+                            throw new ResponseStatusException(SERVICE_UNAVAILABLE);
+                        }
                         result.put("mode",select.mode());
                         result.put("model",select.model());
                         result.put("tokens",select.tokens());
@@ -255,16 +374,7 @@ public class StudioController {
             }
             long elapsed=System.nanoTime()-tick;
             metrics.timer("flow.studio.step","tool",node.tool()).record(elapsed,java.util.concurrent.TimeUnit.NANOSECONDS);
-            steps.add(Map.of("node",node.id(),"tool",node.tool(),"result",answer,"durationMs",elapsed/1000000));
-        }
-        result.put("steps",steps);
-        result.put("durationMs",(System.nanoTime()-begin)/1000000);
-        if(admin(t)!=privileged)throw new ResponseStatusException(CONFLICT,"角色已变更");
-        try{
-            db.update("INSERT INTO fm_execution(uid,tenant_id,actor,request_key,fingerprint,payload,created_ms) VALUES(?,?,?,?,?,?,?)",
-                id,t,actor,key,hash,encode(result),System.currentTimeMillis());
-        }catch(DuplicateKeyException e){return replay(t,actor,key,hash);}
-        return result;
+            return new Step(node,answer,elapsed/1000000,state,result);
     }
     private static long free(Map<String,Object> r){
         return ((Number)r.get("total")).longValue()-((Number)r.get("reserved")).longValue();
@@ -275,8 +385,15 @@ public class StudioController {
         return Long.parseLong(qty.toString());
     }
     private static class Investigation {
-        List<Map<String,Object>> resources=List.of(),orders=List.of();
-        String kind="TICKET";
+        public List<Map<String,Object>> resources=List.of(),orders=List.of();
+        public String kind="TICKET";
+        public int wave;
+        public Investigation(){}
+        Investigation(Investigation from){
+            resources=from.resources;
+            orders=from.orders;
+            kind=from.kind;
+        }
         String summary(Map<String,Object> body){
             if(body.get("resourceId")!=null && resources.size()==1 && "STOCK".equals(resources.getFirst().get("kind"))){
                 long available=free(resources.getFirst());

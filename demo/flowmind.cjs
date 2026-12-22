@@ -45,7 +45,7 @@ const root='http://127.0.0.1:15173'
   await p.getByLabel('工作流',{exact:true}).selectOption('support')
   await p.getByPlaceholder('描述需要处理的问题').fill('会议室 A 投影故障，检查信号源后仍无画面，请协助报修。')
   const run=await request('studio/1/runs','POST',()=>button('运行工作流').click())
-  assert.equal(run.status,'WAITING_CONFIRMATION')
+  assert.ok(['QUEUED','RUNNING','WAITING_CONFIRMATION'].includes(run.status))
   try{
     await button('确认创建单据').waitFor()
     await snap('studio')
@@ -53,6 +53,12 @@ const root='http://127.0.0.1:15173'
     const result=await request('studio/1/runs/'+run.id+'/cancel','POST',()=>button('取消').click())
     assert.equal(result.status,'CANCELLED')
   }
+  await p.locator('.research > summary').click()
+  await p.locator('.research textarea').fill('结合库存、在途采购和领用制度，评估是否需要补货')
+  const plan=await request('studio/1/plan','POST',()=>button('开始调查').click())
+  assert.ok(plan.trace.length && plan.review)
+  await p.getByTestId('plan-result').waitFor()
+  await snap('planning')
   assert.deepEqual(errors,[])
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

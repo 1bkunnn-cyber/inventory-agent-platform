@@ -1,0 +1,106 @@
+"""Exercise the HTTP index in fresh processes. Use a disposable database for PostgreSQL."""
+import json, os, secrets, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.request import urlopen, Request
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICE = ROOT/"ai/knowledge"
+if not SERVICE.is_dir():
+    SERVICE = Path("/srv")
+A = secrets.randbits(55)+1
+B = A+1
+
+
+@contextmanager
+def server():
+    code = """
+import search, tenant_index
+search.index()
+tenant_index.init()
+s=search.ThreadingHTTPServer(('127.0.0.1',0),search.Handler)
+print(s.server_port,flush=True)
+s.serve_forever()
+"""
+    p = subprocess.Popen([sys.executable, "-B", "-c", code], cwd=SERVICE,
+                         stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(p.stdout.readline())
+        def post(route, **data):
+            req = Request(f"http://127.0.0.1:{port}/tenant/{route}", json.dumps(data).encode(),
+                          {"Content-Type":"application/json"})
+            with urlopen(req, timeout=60) as response:
+                return json.load(response)
+        yield post
+    finally:
+        p.terminate()
+        p.wait()
+
+
+def write(t, rev, private=False, deleted=False, uid="a"):
+    doc = dict(id=uid, revision=rev, title="门禁规则", body=f"凭卡进门 {t} v{rev}",
+               restricted=private, deleted=deleted)
+    post("index", tenant=t, payload=json.dumps(doc))
+
+
+def lookup(t, rev, admin=False):
+    return post("search", tenant=t, query="门禁规则", manager=admin, revisions={"a":rev})
+
+
+def check(i):
+    t = A if i%2 else B
+    admin = bool(i%4 < 2)
+    hits = lookup(t, 2, admin)["hits"]
+    if t == A and not admin:
+        assert hits == []
+    else:
+        assert hits[0]["text"] == f"凭卡进门 {t} v2"
+
+
+@contextmanager
+def cleanup():
+    if not os.getenv("KNOWLEDGE_DSN"):
+        yield
+        return
+    import psycopg
+    with psycopg.connect(os.environ["KNOWLEDGE_DSN"], autocommit=True) as db:
+        if db.execute("SELECT to_regclass('fm_kb_revision')").fetchone()[0]:
+            assert not db.execute("SELECT 1 FROM fm_kb_revision WHERE tenant BETWEEN %s AND %s",
+                                  (A,B+1)).fetchone()
+        try:
+            yield
+        finally:
+            with db.transaction():
+                db.execute("DELETE FROM fm_kb_chunk WHERE tenant BETWEEN %s AND %s",(A,B+1))
+                db.execute("DELETE FROM fm_kb_revision WHERE tenant BETWEEN %s AND %s",(A,B+1))
+
+
+with tempfile.TemporaryDirectory() as tmp, cleanup():
+    os.environ["FLOW_INDEX_PATH"] = str(Path(tmp)/"test.sqlite3")
+    with server() as post:
+        assert lookup(A,1) == {"missing":["a"]}
+        write(A,1)
+        assert lookup(A,1)["hits"]
+        assert lookup(A,2) == {"missing":["a"]}
+        write(A,2,True)
+        write(B,2)
+        write(A,1)
+        with ThreadPoolExecutor(5) as pool:
+            list(pool.map(check,range(40)))
+    with server() as post:
+        for i in range(4):check(i)
+        write(A,3,deleted=True)
+        write(A,2)
+        assert lookup(A,3,True)["hits"] == []
+        revisions = {}
+        for i in range(100):
+            write(B+1,1,uid=str(i))
+            revisions[str(i)] = 1
+        times = []
+        for i in range(25):
+            start = time.perf_counter()
+            hits = post("search",tenant=B+1,revisions=revisions,query="门禁规则")["hits"]
+            times.append((time.perf_counter()-start)*1000)
+            assert len(hits)==5
+        print("RAG OK, 100 documents / 25 HTTP searches, p95 %.1f ms" % sorted(times)[23])

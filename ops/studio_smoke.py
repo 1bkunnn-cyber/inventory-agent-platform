@@ -53,6 +53,19 @@ assert call(api+'runs/'+buy['id']+'/cancel',{},s)['status']=='CANCELLED'
 assert call(api+'runs',dict(workflowId='analysis',message='运营分析',requestKey=key()))['status']=='COMPLETED'
 auto=call(api+'runs',dict(workflowId='support',message='电脑故障，创建维修工单',requestKey=key()),s)
 assert auto['draft']['type']=='TICKET'
+assert call(api+'runs',who=s)
+entry.update(revision=2,restricted=True)
+assert call(api+'documents',entry)['revision']==3
+assert not call(api+'runs',who=s)
+assert not call(api+'search?q=绿云机房交接',who=s)
+assert call(api+'search?q=绿云机房交接',who=m)
+deleted=requests.delete(root+'/flow/'+api+'documents/'+d['id'],params={'revision':3},
+                        headers={'Authorization':'Bearer '+m},timeout=10)
+assert deleted.ok,deleted.text[:150]
+assert not call(api+'search?q=绿云机房交接',who=m)
+payload.update(requestKey=key())
+run=call(api+'runs',payload,s)
+url=api+'runs/'+run['id']+'/confirm'
 call(tid+'/members',dict(userId=2,role='MEMBER',org='分部'))
 assert not call(api+'runs',who=s)
 call(api+'runs',payload,s,403)

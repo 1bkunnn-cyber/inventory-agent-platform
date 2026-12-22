@@ -1,0 +1,51 @@
+"""Run against a synthetic local FlowMind instance."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import requests
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--base", default="http://127.0.0.1:25173/api")
+parser.add_argument("--require-model", action="store_true")
+args = parser.parse_args()
+base = args.base.rstrip("/")
+assert urlsplit(base).hostname in ("127.0.0.1", "localhost")
+
+
+def login(name):
+    return requests.post(base+"/users/login", json=dict(username=name,password="Demo2026!"),
+                         timeout=10).json()["data"]["token"]
+
+
+manager, staff = login("manager"), login("staff")
+
+
+def call(path, body=None, token=manager, status=200):
+    r = requests.request("GET" if body is None else "POST", base+"/flow/"+path, json=body,
+                         headers={"Authorization": "Bearer "+token}, timeout=160)
+    assert r.status_code == status, (path, r.status_code, r.text[:250])
+    if status == 200:
+        return r.json()
+
+
+t = str(call("tenants", {"name": "Planner-"+uuid4().hex})["id"])
+api = "studio/"+t+"/"
+call(t+"/resources", dict(name="办公终端", total=4, kind="STOCK"))
+body = dict(goal="核查办公终端库存和订单", maxSteps=4, requestKey=uuid4().hex)
+call(api+"plan", body, staff, 403)
+call(api+"plan", dict(body, maxSteps=7), status=400)
+with ThreadPoolExecutor(2) as pool:
+    a, b = pool.map(lambda _: call(api+"plan", body), range(2))
+assert a == b == call(api+"plans")[0]
+assert 2 <= a["steps"] <= 4 and a["trace"][-1]["agent"] == "reviewer"
+assert a["evidence"] and a["modelCalls"] <= a["steps"]+2
+if args.require_model:
+    assert a["mode"] == "openai" and a["modelCalls"] >= 3
+call(api+"plan", dict(body, goal="另一个目标"), status=409)
+small = call(api+"plan", dict(body, maxSteps=1, requestKey=uuid4().hex))
+assert small["status"] == "needs_review" and small["stopReason"] == "step_budget"
+call(t+"/members", dict(userId=2, role="MEMBER", org="总部"))
+assert call(api+"plans", token=staff) == []
+print("planning OK", a["mode"], a["steps"], a["modelCalls"])

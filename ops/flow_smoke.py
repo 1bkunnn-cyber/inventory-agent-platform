@@ -23,6 +23,14 @@ def smoke(base):
 
     manager, staff = login('manager'), login('staff')
     prefix = ''
+    outsider = 'ext' + uuid4().hex[:14]
+    pwd = uuid4().hex + 'Test!'
+    signup = dict(username=outsider, password=pwd, position='访客')
+    requests.post(base+'/users/register', json=signup, timeout=15).raise_for_status()
+    token = requests.post(base+'/users/login', json=signup, timeout=15).json()['data']['token']
+    for path in ('flow/1/resources', 'materials/page', 'ai/runs'):
+        denied = requests.get(base+'/'+path, headers={'Authorization':'Bearer '+token}, timeout=10)
+        assert denied.status_code == 403, (path,denied.status_code,denied.text[:80])
 
     def call(path, body=None, token=manager, expect=(200,)):
         r = requests.request('GET' if body is None else 'POST', base + '/flow/' + prefix + path,
@@ -86,6 +94,19 @@ def smoke(base):
     act(approved, 'COMPLETE')
     act(approved, 'COMPLETE')
     balance(19, 0)
+    ledger = f'resources/{stock}/ledger'
+    call(ledger, token=staff, expect=(403,))
+    call('resources/1/ledger', expect=(404,))
+    snapshot = call(ledger)
+    assert [row['delta'] for row in snapshot['entries']] == [12, -3]
+    b = snapshot['balance']
+    assert b['opening'] == 10 and b['expected'] == b['total'] == 19
+    assert b['reserved'] == b['expectedReserved'] == 0
+    assert len(call(ledger + '?before=' + str(order['id']))['entries']) == 1
+    for path in ('materials/page', 'warehouses/alerts', 'ai/runs'):
+        denied = requests.get(base+'/'+path, headers={'Authorization':'Bearer '+manager,
+                              'X-Tenant-Id':str(tenant)}, timeout=10)
+        assert denied.status_code == 403, (path, denied.status_code)
     slot = dict(resourceId=room, startAt='2099-03-08T10:00', endAt='2099-03-08T11:00')
     meeting = submit('BOOKING', 'room1', **slot)
     submit('BOOKING', 'room2', (409,), **slot)

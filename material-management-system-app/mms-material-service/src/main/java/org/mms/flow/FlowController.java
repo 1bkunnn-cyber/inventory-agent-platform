@@ -48,6 +48,11 @@ public class FlowController {
     public Object resource(@PathVariable("t") long t, @RequestBody Map<String,Object> body){
         return service.resource(user.id(),t,body);
     }
+    @GetMapping("/{t}/resources/{id}/ledger")
+    public Object ledger(@PathVariable("t") long t,@PathVariable("id") long id,
+            @RequestParam(value="before",defaultValue="9223372036854775807") long before){
+        return service.ledger(user.id(),t,id,before);
+    }
     @GetMapping("/{t}/documents")
     public Object documents(@PathVariable("t") long t){
         return service.documents(user.id(),t);
