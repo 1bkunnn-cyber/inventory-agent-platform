@@ -21,6 +21,7 @@ api='studio/'+tid+'/'
 call(api+'runs',who=s,code=403)
 call(tid+'/members',dict(userId=2,role='MEMBER',org='总部'))
 resource=call(tid+'/resources',dict(name='办公终端',total=4,kind='STOCK'))['id']
+assert not call(api+'search?q=库存预警',who=s)
 entry=dict(title='绿云机房交接',body='绿云机房交接需登记资产标签并核对双签。',restricted=True)
 d=call(api+'documents',entry)
 assert not call(api+'documents',who=s)
@@ -52,4 +53,8 @@ assert call(api+'runs/'+buy['id']+'/cancel',{},s)['status']=='CANCELLED'
 assert call(api+'runs',dict(workflowId='analysis',message='运营分析',requestKey=key()))['status']=='COMPLETED'
 auto=call(api+'runs',dict(workflowId='support',message='电脑故障，创建维修工单',requestKey=key()),s)
 assert auto['draft']['type']=='TICKET'
+call(tid+'/members',dict(userId=2,role='MEMBER',org='分部'))
+assert not call(api+'runs',who=s)
+call(api+'runs',payload,s,403)
+call(url,{},s,403)
 print('PASS Studio: ACL, revisions, cycle, rollback, six confirmations, purchase, analysis, support',auto['mode'],auto['tokens'])

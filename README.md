@@ -4,7 +4,7 @@
 
 FlowMind 将资源领用、会议室预约、采购和服务工单放入同一套租户权限、单据和事件机制。Studio 支持发布、回滚工作流，按当前身份检索制度、查看业务证据并生成待确认草稿。模型只能建议操作类型，服务端负责校验和执行。
 
-[架构决策](docs/flowmind/design.md) · [业务与并发](docs/flow-domain.md) · [Agent 与 Harness](docs/flow-harness.md) · [前端操作](docs/flow-web.md)
+[演示与验收](docs/flowmind/acceptance.md) · [架构决策](docs/flowmind/design.md) · [业务与并发](docs/flow-domain.md) · [Agent 与 Harness](docs/flow-harness.md) · [前端操作](docs/flow-web.md)
 
 ## 原有库存模块
 

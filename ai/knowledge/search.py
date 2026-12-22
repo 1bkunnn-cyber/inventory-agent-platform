@@ -9,6 +9,20 @@ DSN=os.getenv("KNOWLEDGE_DSN")
 DIM=384
 ALIASES={"领料":"领用","领东西":"领用","申领":"申请","审批":"审核","取消":"撤销","发货":"出库","收货":"入库",
          "口令":"密码","派车":"车辆调度","运输":"车辆调度","缺货":"库存预警","警报":"告警","盘点":"对账","采购":"补货","余额":"库存"}
+# Search-only subject headings, never returned as policy evidence.
+HEADINGS={
+    "审核规则":"自审 自己审批 本人审批 申请人 审批权限",
+    "申请流程":"提交以后 占用库存 锁库存 占货 预留 冻结",
+    "撤销申请":"撤回 收回 退回 误操作 点错 反悔",
+    "入库流程":"到货 新到 验收 入账 签收",
+    "库存预警":"五十件 红灯 警戒线 预警线",
+    "车辆调度":"同一辆车 重复派遣 车辆复用 行程冲突",
+    "智能助手":"机器人 签字 代办 放行",
+    "库存对账":"账面 货架 丢失 账实不符 对不上",
+    "消息恢复":"提醒 重发 去重 重复消费",
+    "补货建议":"建议数量 下单 订货",
+    "修改密码":"更换密码 换密码 登录密码"
+}
 def terms(s):
     for k,v in ALIASES.items():s=s.replace(k,v)
     return [x[i:i+2] for x in re.findall(r'[一-龥a-z0-9]+',s.lower()) for i in range(len(x)-1)]
@@ -73,15 +87,18 @@ def chunks(extra,manager):
             yield dict(id=uid,title=d['title'],text=text,source=f"{d['title']} · v{d['revision']} §{i//420+1}",
                        embedding=vector(terms(d['title']+' '+text)))
 
-def search(query,manager,extra=()):
+def search(query,manager,extra=None):
     docs=[x for x in DOCS if manager or not x['private']]
-    custom=list(chunks(extra,manager))
+    # Tenant policies and the legacy inventory manual have different reservation rules.
+    if extra is not None:docs=[]
+    custom=list(chunks(extra or (),manager))
+    if not docs and not custom:return []
     query=re.sub(r'^手册规定[：:]','',query)
     q=set(terms(query))
     if not q:return []
     v=vector(q)
     sim={}
-    if DSN:
+    if DSN and extra is None:
         import psycopg
         with psycopg.connect(DSN,connect_timeout=3) as db:
             sim=dict(db.execute("""SELECT id,1-(embedding <=> %s::vector) FROM handbook
@@ -89,14 +106,18 @@ def search(query,manager,extra=()):
     for d in (custom if DSN else docs+custom):
         sim[d['id']]=sum(a*b for a,b in zip(v,d['embedding']))
     docs+=custom
-    tokens={d['id']:Counter(terms(d['title']+' '+d['text'])) for d in docs}
+    tokens={d['id']:Counter(terms(d['title']+' '+d['text']+' '+(HEADINGS.get(d['title'],'') if extra is None else ''))) for d in docs}
     df=Counter(t for words in tokens.values() for t in words)
     result=[]
     dense={}
     if ENCODER:
         query_embedding=encode(query)
         dense={d['id']:float(query_embedding@encode(d['title']+' '+d['text'])) for d in docs}
+    # A policy mentioning the same subject is not evidence for an unrelated
+    # monetary, time or legal condition. Require the requested qualifier in the source.
+    qualifiers=set(re.findall(r'分钟|小时|天数|比例|赔偿|罚款|招标|发票|费用|报销|年假|跨部门|强制|自动通过|营业时间|SLA',query,re.I))
     for d in docs:
+        if any(term.lower() not in (d['title']+d['text']).lower() for term in qualifiers):continue
         words=tokens[d['id']]
         hits=q & words.keys()
         bm=sum(math.log(1+(len(docs)-df[t]+.5)/(df[t]+.5))*words[t]*2.2/(words[t]+1.2) for t in hits)
@@ -108,7 +129,8 @@ def search(query,manager,extra=()):
         if custom and d in custom:
             if coverage<0.12 and not title and cosine<0.68:continue
         else:
-            if coverage<0.24 and cosine<0.68:continue
+            subject=q.intersection(terms(HEADINGS.get(d['title'],'')))
+            if coverage<0.24 and cosine<0.68 and not (subject and cosine>=0.46):continue
 
         score=round(bm+2*sim.get(d['id'],0)+1.5*title+cosine*4,4)
         result.append(dict(score=score,**{k:d[k] for k in ['id','title','text','source']}))
@@ -132,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=4000000:raise ValueError()
             req=json.loads(self.rfile.read(n))
             if not isinstance(req['query'],str) or len(req['query'])>1000:raise ValueError()
-            self.send_json(search(req['query'],req.get('manager') is True,req.get('documents',[])))
+            self.send_json(search(req['query'],req.get('manager') is True,req.get('documents')))
         except (ValueError,KeyError,TypeError):self.send_error(400)
         except Exception:self.send_error(503)
     def log_message(self,*args):pass

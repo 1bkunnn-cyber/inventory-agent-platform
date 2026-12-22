@@ -1,7 +1,7 @@
 param([switch]$SkipBuild,[switch]$Verify,[switch]$Monitor,[int]$MaterialQps=800,[switch]$LocalModel)
 # Keep model credentials out of build tools, web processes and unrelated services.
 $aiEnvironment=@{}
-foreach($key in 'MMS_AI_URL','MMS_AI_MODEL','MMS_AI_SYNTHETIC','MMS_AI_KEY','MMS_LOCAL_AI_KEY','LLAMA_API_KEY'){
+foreach($key in 'MMS_AI_URL','MMS_AI_MODEL','MMS_AI_SYNTHETIC','MMS_AI_BACKUP_URL','MMS_AI_BACKUP_MODEL','MMS_AI_BACKUP_KEY','MMS_AI_KEY','MMS_LOCAL_AI_KEY','LLAMA_API_KEY'){
     $aiEnvironment[$key]=[Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key,$null)
 }
@@ -135,7 +135,7 @@ foreach($name in $ports.Keys){
             $env:MMS_AI_SYNTHETIC='true'
             $env:MMS_AI_KEY=$localKey
         }else{
-            foreach($key in 'MMS_AI_URL','MMS_AI_MODEL','MMS_AI_SYNTHETIC','MMS_AI_KEY'){
+            foreach($key in 'MMS_AI_URL','MMS_AI_MODEL','MMS_AI_SYNTHETIC','MMS_AI_BACKUP_URL','MMS_AI_BACKUP_MODEL','MMS_AI_BACKUP_KEY','MMS_AI_KEY'){
                 [Environment]::SetEnvironmentVariable($key,$aiEnvironment[$key])
             }
         }

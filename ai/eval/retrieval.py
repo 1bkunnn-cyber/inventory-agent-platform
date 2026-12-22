@@ -21,6 +21,8 @@ def test():
  result['unanswerable']=dict(n=len(neg),nonempty=sum(bool(x['top']) for x in neg),rows=neg)
  return result
 assert len(kb['DOCS'])==12
+assert not search('审核规则',True,[])
+assert not search('库存预警',True,[dict(id='a',revision=1,title='门禁',body='凭卡进门')])
 res={'hybrid':test()}
 for name, metrics in res['hybrid'].items():
     print(name,{k:v for k,v in metrics.items() if k!='rows'})
