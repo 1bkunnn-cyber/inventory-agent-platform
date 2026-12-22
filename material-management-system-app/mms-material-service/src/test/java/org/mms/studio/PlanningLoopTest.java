@@ -81,9 +81,9 @@ class PlanningLoopTest {
         var model=mock(ModelGateway.class);
         when(user.id()).thenReturn(7L);
         when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","ADMIN","org","HQ")));
-        when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->{
+        when(model.choose(eq(7L),eq(1L),anyString(),anyString(),anyList())).thenAnswer(inv->{
             Thread.sleep(100);
-            return new ModelGateway.Selection(inv.<List<String>>getArgument(2).getFirst(),"offline","rules",0);
+            return new ModelGateway.Selection(inv.<List<String>>getArgument(4).getFirst(),"openai","model-b",1,3);
         });
         var api=new PlanningController(user,flow,new SpecialistTools(flow,null),db,new ObjectMapper(),model);
         var req=new PlanningController.Request("库存",1,"abc");
@@ -92,6 +92,8 @@ class PlanningLoopTest {
             var other=pool.submit(()->api.plan(1,req));
             assertEquals(first.get(),other.get());
             assertEquals(first.get(),api.history(1).getFirst());
+            assertEquals("model-b",api.history(1).getFirst().trace().getFirst().model());
+            assertEquals(3,api.history(1).getFirst().trace().getFirst().promptRevision());
         }
         verify(flow,times(1)).resources(7,1);
         db.update("insert into fm_definition values(1,'kb','doc',1)");

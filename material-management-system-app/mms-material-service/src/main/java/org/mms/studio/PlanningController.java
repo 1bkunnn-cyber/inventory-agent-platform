@@ -83,7 +83,7 @@ public class PlanningController {
             }
         }
         try{
-            Result result=new PlanningLoop(models,actor).run(req.goal(),req.maxSteps(),tool->tools.observe(tool,actor,t,req.goal()));
+            Result result=new PlanningLoop(models,actor,t,50000).run(req.goal(),req.maxSteps(),tool->tools.observe(tool,actor,t,req.goal()));
             revalidate(t,actor,scope);
             if(db.update("UPDATE fm_plan SET payload=? WHERE tenant_id=? AND actor=? AND request_key=? AND owner_id=? AND lease_ms>? AND payload IS NULL",
                 json.writeValueAsString(result),t,actor,req.requestKey(),owner,System.currentTimeMillis())!=1)

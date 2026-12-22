@@ -1,7 +1,16 @@
-param([switch]$SkipBuild,[switch]$Verify,[switch]$Monitor,[int]$MaterialQps=800,[switch]$LocalModel)
+param([switch]$SkipBuild,[switch]$Verify,[switch]$Monitor,[int]$MaterialQps=800,[switch]$LocalModel,[switch]$IndependentReviewer)
+if($IndependentReviewer -and !$LocalModel){throw "IndependentReviewer requires LocalModel"}
 # Keep model credentials out of build tools, web processes and unrelated services.
 $aiEnvironment=@{}
 foreach($key in 'MMS_AI_URL','MMS_AI_MODEL','MMS_AI_SYNTHETIC','MMS_AI_BACKUP_URL','MMS_AI_BACKUP_MODEL','MMS_AI_BACKUP_KEY','MMS_AI_KEY','MMS_LOCAL_AI_KEY','LLAMA_API_KEY'){
+    $aiEnvironment[$key]=[Environment]::GetEnvironmentVariable($key)
+    [Environment]::SetEnvironmentVariable($key,$null)
+}
+$routeKeys=@(Get-ChildItem Env: | Where-Object Name -Match '^MMS_AI_.+_(URL|MODEL|KEY)$' | Select-Object -ExpandProperty Name)
+if($IndependentReviewer){
+    $routeKeys+=@('MMS_AI_REVIEWER_URL','MMS_AI_REVIEWER_KEY','MMS_AI_REVIEWER_MODEL','MMS_AI_REVIEW_URL','MMS_AI_REVIEW_KEY','MMS_AI_REVIEW_MODEL')
+}
+foreach($key in ($routeKeys | Sort-Object -Unique)){
     $aiEnvironment[$key]=[Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key,$null)
 }
@@ -10,6 +19,7 @@ try {
 $ports=[ordered]@{'user-service'=18081;'system-service'=18082;'material-service'=18083;gateway=19999}
 $needed=@($ports.Values)+15173+16379+18765
 if($Monitor){$needed+=@(19090,13000)}
+if($IndependentReviewer){$needed+=18777}
 foreach($port in $needed){
     if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw "Port $port occupied. Stop the previous demo first."}
 }
@@ -76,6 +86,24 @@ if($LocalModel){
         if(!$ready){Start-Sleep -Seconds 2}
     }until($ready -or (Get-Date) -gt $until)
     if(!$ready){throw "local-qwen3 unavailable. Check $logs/llama.err.log and port 18766."}
+    if($IndependentReviewer){
+        $reviewFile='Qwen3-4B-Instruct-2507-Q4_K_M.gguf'
+        if(!(Test-Path "$modelDir/$reviewFile")){throw 'Run python demo/fetch-reviewer.py first'}
+        $reviewKey=[guid]::NewGuid().ToString('N')
+        $env:LLAMA_API_KEY=$reviewKey
+        try {
+            Start-DemoProcess reviewer $server "-m $reviewFile --host 127.0.0.1 --port 18777 --alias local-reviewer --jinja --reasoning off -ngl 10 -c 4096 -np 1" $modelDir
+        } finally {$env:LLAMA_API_KEY=$null}
+        $ready=$false
+        for($i=0;$i -lt 60;$i++){
+            try {
+                $ready=(Invoke-RestMethod 'http://127.0.0.1:18777/health' -Headers @{Authorization="Bearer $reviewKey"} -TimeoutSec 2).status -eq 'ok'
+            }catch{$ready=$false}
+            if($ready){break}
+            Start-Sleep -Seconds 1
+        }
+        if(!$ready){throw 'Check reviewer.err.log'}
+    }
     if(!$localKey){Write-Warning 'Existing local model has no API key. Only use synthetic demo data.'}
     $warmup=@{model='local-qwen3';messages=@(@{role='user';content='Reply OK'});max_tokens=4} | ConvertTo-Json -Depth 5
     Invoke-RestMethod "$localUrl/v1/chat/completions" -Method Post -Body $warmup -ContentType 'application/json' -Headers $headers -TimeoutSec 90 -NoProxy -MaximumRedirection 0 | Out-Null
@@ -131,6 +159,16 @@ foreach($name in $ports.Keys){
     $jar=Copy-Item $built.FullName "$logs/$name.jar" -Force -PassThru
     $params='-Xms64m -Xmx320m -XX:ActiveProcessorCount=4 -jar "'+$jar.FullName+'" '+($settings -join ' ')+' --server.port='+$ports[$name]
     if($name -eq 'material-service'){
+        if(!$LocalModel){
+            foreach($key in $routeKeys){[Environment]::SetEnvironmentVariable($key,$aiEnvironment[$key])}
+        }
+        if($IndependentReviewer){
+            foreach($role in 'REVIEWER','REVIEW'){
+                [Environment]::SetEnvironmentVariable("MMS_AI_${role}_URL",'http://127.0.0.1:18777/v1/chat/completions')
+                [Environment]::SetEnvironmentVariable("MMS_AI_${role}_MODEL",'local-reviewer')
+                [Environment]::SetEnvironmentVariable("MMS_AI_${role}_KEY",$reviewKey)
+            }
+        }
         if($LocalModel){
             $env:MMS_AI_URL="$localUrl/v1/chat/completions"
             $env:MMS_AI_MODEL='local-qwen3'

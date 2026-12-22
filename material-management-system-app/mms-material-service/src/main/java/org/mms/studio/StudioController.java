@@ -66,7 +66,7 @@ public class StudioController {
     private String scope(long tenant){
         return scope(tenant,user.id());
     }
-    private String scope(long tenant,long actor){
+    String scope(long tenant,long actor){
         var member=flow.tenants(actor).stream().filter(t->String.valueOf(tenant).equals(String.valueOf(t.get("id"))))
             .findFirst().orElseThrow(()->new ResponseStatusException(FORBIDDEN));
         String access=member.get("role")+":"+member.get("org");

@@ -1,0 +1,39 @@
+// Starts one local analysis run. Never confirms a purchase or changes a prompt.
+const {chromium}=require('../material-management-system-vue/node_modules/playwright-core')
+const assert=require('node:assert/strict')
+const root='http://127.0.0.1:15173'
+;(async()=>{
+ const browser=await chromium.launch({channel:'msedge'})
+ try{
+  const p=await browser.newPage({viewport:{width:1440,height:960}})
+  p.setDefaultTimeout(60000)
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.on('response',r=>{if(r.status()>=400) errors.push([new URL(r.url()).pathname,r.status()])})
+  const button=name=>p.getByRole('button',{name,exact:true})
+  await p.goto(root+'/login')
+  await p.locator('input').first().fill('manager')
+  await p.locator('input[type=password]').fill('Demo2026!')
+  await p.locator('button[type=submit]').click()
+  await p.waitForURL('**/dashboard')
+  await p.goto(root+'/studio')
+  await button('采购协作').click()
+  const [created]=await Promise.all([
+   p.waitForResponse(r=>r.request().method()==='POST' && /^\/api\/flow\/studio\/\d+\/teams$/.test(new URL(r.url()).pathname)),
+   button('启动协作').click()
+  ])
+  assert.ok(created.ok(),'team start HTTP '+created.status())
+  assert.ok(Number(created.request().postDataJSON().resourceId)>0)
+  const run=p.locator('.team-run[data-status]')
+  await p.locator('.team-run[data-status]:not([data-status="RUNNING"])').waitFor({timeout:200000})
+  const status=await run.getAttribute('data-status')
+  assert.ok(['WAITING_CONFIRMATION','NEEDS_REVIEW'].includes(status),status)
+  await p.evaluate(()=>window.scrollTo(0,0))
+  await p.screenshot({path:'logs/portfolio/team.png',animations:'disabled',fullPage:true})
+  await button('模型与提示词').click()
+  await p.locator('.profiles').waitFor()
+  assert.equal(await p.locator('.flow [role=alert]:visible').count(),0)
+  assert.deepEqual(errors,[])
+  console.log('team passed',status)
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

@@ -83,6 +83,8 @@ jobs:
           docker compose exec -T knowledge python -B /tmp/rag_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/planning_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ai/eval/planning.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/team_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/worker_smoke.py
       - name: Replace static discovery with Nacos and two material replicas
         run: |
@@ -95,6 +97,8 @@ jobs:
           python3 ops/failover.py
           python3 ops/smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/studio_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/team_smoke.py --pause-replica
           "$RUNNER_TEMP/mcp/bin/python" ops/worker_smoke.py --pause-replica
       - name: Collect failure diagnostics
         if: failure()

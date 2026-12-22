@@ -4,6 +4,7 @@ import {useRoute} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import api from '@/plugins/axios'
 import {statuses,timestamp} from '@/plugins/assistant'
+import TeamStudio from './TeamStudio.vue'
 import InvestigationReport from './InvestigationReport.vue'
 const investigating=ref(false)
 const ledger=ref(), plan=ref(), goal=ref(''), budget=ref(4), planKey=ref()
@@ -165,6 +166,7 @@ function publish(){
 <form v-if="!tenant||page==='/flow'" @submit.prevent="save('tenants',{name})"><input placeholder="新租户名称" required v-model.trim="name"><button>创建租户</button></form>
 </div>
 <p role="alert" v-if="error">{{error}}</p>
+<TeamStudio v-if="studio && tenant && admin" :key="tenant.id" :tenant="tenant" :resources="data.resources||[]"/>
 <fieldset v-if="tenant" :disabled="busy">
 <template v-if="kb">
 <section class="panel">
