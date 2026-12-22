@@ -72,6 +72,7 @@ def cleanup():
             yield
         finally:
             with db.transaction():
+                db.execute("DELETE FROM fm_kb_term WHERE tenant BETWEEN %s AND %s",(A,B+1))
                 db.execute("DELETE FROM fm_kb_chunk WHERE tenant BETWEEN %s AND %s",(A,B+1))
                 db.execute("DELETE FROM fm_kb_revision WHERE tenant BETWEEN %s AND %s",(A,B+1))
 
@@ -123,4 +124,27 @@ with tempfile.TemporaryDirectory() as tmp, cleanup():
                     ORDER BY distance LIMIT 64""",(vec,B+1)).fetchall()
                 assert f"fm_kb_hnsw_{dim}" in str(plan), plan
                 print("HNSW plan and filtered fallback OK")
+        # An exact identifier must remain retrievable after rebuilding a shard.
+        for rev, private in [(1,False),(2,True),(3,False)]:
+            doc=dict(id="rare",revision=rev,title="设备编号 ZX9918",
+                     body="凭工牌领取标记设备",restricted=private,deleted=rev==3)
+            post("index", tenant=B+1,payload=json.dumps(doc))
+            revisions["rare"]=rev
+            for admin in [False,True]:
+                found=post("search",tenant=B+1,revisions=revisions,query="ZX9918",manager=admin)["hits"]
+                assert any(x["id"].startswith("rare@") for x in found)==(rev==1 or rev==2 and admin)
+        if not pg:
+            # Force a relevant chunk below the vector shortlist, independent of encoder quality.
+            sys.path.insert(0,str(SERVICE))
+            import tenant_index as idx
+            shard=B+2
+            for i in range(70):
+                doc=dict(id=str(i),revision=1,restricted=False)
+                def prepare(d):
+                    yield dict(id=d['id'],title='索引',text='ZX9918' if i==69 else '其他'), ([0,1] if i==69 else [1,0])
+                idx.update(shard,doc,"fixture",prepare,lambda text:text.split())
+            manifest={str(i):1 for i in range(70)}
+            for words,expected in [([],False),(["ZX9918"],True)]:
+                _,docs,_=idx.lookup(shard,manifest,False,"fixture",lambda:[1,0],words)
+                assert any(d['id']=='69' for d in docs)==expected
         print("RAG OK, 100 documents / 25 HTTP searches, p95 %.1f ms" % sorted(times)[23])

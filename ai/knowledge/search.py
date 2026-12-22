@@ -147,7 +147,7 @@ def fingerprint():
             for block in iter(lambda:stream.read(1048576),b""):h.update(block)
     return h.hexdigest()
 
-MODEL_ID=fingerprint()
+MODEL_ID="hybrid-v2:"+fingerprint()
 
 def prepare(doc):
     for d in chunks([doc],True):
@@ -160,7 +160,7 @@ def tenant_request(path,req):
     tenant=req["tenant"]
     if type(tenant) is not int or tenant<=0:raise ValueError()
     if path=="/tenant/index":
-        tenant_index.update(tenant,json.loads(req["payload"]),MODEL_ID,prepare)
+        tenant_index.update(tenant,json.loads(req["payload"]),MODEL_ID,prepare,terms)
         return {"ok":True}
     query=req["query"]
     if not isinstance(query,str) or len(query)>1000:raise ValueError()
@@ -168,7 +168,7 @@ def tenant_request(path,req):
     if not terms(query):return {"hits":[]}
     admin=req.get("manager") is True
     missing,docs,mode=tenant_index.lookup(tenant,req["revisions"],admin,MODEL_ID,
-        lambda:encode(query).tolist() if ENCODER else vector(set(terms(query))))
+        lambda:encode(query).tolist() if ENCODER else vector(set(terms(query))),terms(query))
     if missing:return {"missing":missing}
     return {"hits":search(query,admin,[],docs),"retrieval":mode}
 

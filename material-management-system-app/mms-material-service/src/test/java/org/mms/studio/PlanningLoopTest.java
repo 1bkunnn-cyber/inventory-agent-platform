@@ -13,6 +13,38 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class PlanningLoopTest {
+    private static final String STOCK="库存共 1 项 采集卡 #1 可用 0";
+
+    private PlanningLoop planner(boolean reject) throws Exception {
+        var model=mock(ModelGateway.class);
+        when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->{
+            List<String> options=inv.getArgument(2);
+            String action=reject && options.contains("escalate")?"escalate":options.getFirst();
+            return new ModelGateway.Selection(action,"openai","test",5);
+        });
+        return new PlanningLoop(model,7);
+    }
+
+    @Test void rejectionRequiresStableSecondRead() throws Exception {
+        var stable=planner(true).run("库存",3,t->STOCK);
+        assertEquals("approved",stable.status());
+        assertEquals(2,stable.steps());
+        assertEquals(3,stable.modelCalls());
+        assertEquals("reviewer",stable.trace().getLast().agent());
+        assertEquals("needs_review",planner(true).run("库存",1,t->STOCK).status());
+        var changing=new ArrayDeque<>(List.of(STOCK,STOCK.replace("可用 0","可用 1")));
+        assertEquals("needs_review",planner(true).run("库存",3,t->changing.remove()).status());
+    }
+
+    @Test void coverageAndMissingFacts() throws Exception {
+        assertEquals("approved",planner(false).run("核对库存和订单情况",2,
+            t->t.equals("orders")?"可见单据 0 件 {}":STOCK).status());
+        assertEquals("needs_review",planner(false).run("检查不存在的显卡库存",1,t->STOCK).status());
+        var missing=planner(false).run("检查采集卡库存和年假制度",6,t->t.equals("policy")?"":STOCK);
+        assertEquals("needs_review",missing.status());
+        assertEquals(3,missing.steps());
+        assertTrue(missing.trace().stream().anyMatch(t->t.action().equals("replan")));
+    }
     @Test void feedbackAndReview() throws Exception {
         var model=mock(ModelGateway.class);
         var answers=new ArrayDeque<>(List.of("availability","shortages","finish","escalate"));

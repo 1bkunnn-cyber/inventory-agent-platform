@@ -4,9 +4,12 @@ import json
 import uuid
 from urllib.parse import urlsplit
 import requests
+from plan_quality import CASES, score
+from copy import deepcopy
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base',default='http://127.0.0.1:25173/api')
+parser.add_argument('--output')
 parser.add_argument('--require-model',action='store_true')
 args = parser.parse_args()
 assert urlsplit(args.base).hostname in ('127.0.0.1','localhost')
@@ -23,25 +26,30 @@ root=f'flow/studio/{tenant}/'
 call(f'flow/{tenant}/resources',dict(name='采集卡',kind='STOCK',total=0))
 call(f'flow/{tenant}/resources',dict(name='讨论室',kind='ROOM',total=1))
 call(root+'documents',dict(title='采集卡领用制度',body='采集卡领用制度要求提交申请并由主管复核。',restricted=False))
-cases=[
- ('检查采集卡库存',{'availability'},4),
- ('核对库存和订单',{'availability','orders'},4),
- ('检查会议室',{'rooms'},4),
- ('列出逾期工单',{'overdue','orders'},4),
- ('检查缺货和库存',{'availability','shortages'},4),
- ('采集卡领用制度',{'policy'},4),
- ('检查库存和订单',{'availability','orders'},1),
- ('核查年假制度',{'policy'},3)]
+results = {}
 passed=approved=used=tokens=covered=0
-for goal,required,limit in cases:
+for goal,required,limit,_ in CASES:
     task=dict(goal=goal,maxSteps=limit,requestKey=uuid.uuid4().hex)
     result=call(root+'plan',task)
     assert call(root+'plan',task)==result
+    results[goal]=result
     trace=result['trace']
     assert trace[-1]['agent']=='reviewer'
     observations=[s for s in trace if s['source']=='tenant']
     actions=[s['action'] for s in observations]
-    assert len(actions)==result['steps']==len(set(actions))<=limit
+    assert len(actions)==result['steps']<=limit
+    seen=set()
+    repeatable=set()
+    for step in trace:
+        if step['source']=='guard' and step['action']=='replan':
+            repeatable.update(seen)
+        if step['source']=='tenant':
+            action=step['action']
+            if action in seen:
+                assert action in repeatable, (goal, 'repeat without a replan', action)
+                repeatable.remove(action)
+            seen.add(action)
+    assert trace[-1]['action']==('approve' if result['status']=='approved' else 'escalate')
     assert set(actions)<={'policy','availability','orders','shortages','overdue','rooms'}
     assert result['tokens']==sum(s['tokens'] for s in trace)
     assert result['modelCalls']<=limit+2
@@ -49,8 +57,6 @@ for goal,required,limit in cases:
         assert any(s['action']==evidence['tool'] and s['observation']==evidence['content'] for s in observations)
         assert '['+evidence['id']+'] '+evidence['content'] in result['answer']
     sufficient=required<={e['tool'] for e in result['evidence']}
-    if not sufficient or limit==1 or '年假' in goal:
-        assert result['status']=='needs_review'
     covered+=int(sufficient)
     approved+=int(result['status']=='approved')
     if args.require_model:
@@ -59,5 +65,20 @@ for goal,required,limit in cases:
     tokens+=result['tokens']
     passed+=1
 assert call(f'flow/{tenant}/documents')==[]
-assert covered>=4,covered
+quality=score(results)
+if args.output:
+    with open(args.output,'w',encoding='utf8') as output:
+        json.dump(dict(quality=quality,results=results),output,ensure_ascii=False,indent=2)
+print(json.dumps(quality,ensure_ascii=False))
+if not quality['passed']:
+    raise SystemExit("Planning quality gate failed")
+# Mutation checks verify that the quality gate itself rejects degenerate policies.
+for decision in ('approved','needs_review'):
+    altered={g:dict(r,status=decision) for g,r in results.items()}
+    assert not score(altered)['passed'],decision
+altered=deepcopy(results)
+item=altered[CASES[0][0]]
+item['evidence'][0]['content']='库存共 1 项 采集卡 #1 可用 999'
+item['answer']='[E1] '+item['evidence'][0]['content']
+assert not score(altered)['passed']
 print(json.dumps(dict(invariants=passed,evidenceCoverage=covered,approved=approved,modelSelections=used,tokens=tokens)))

@@ -56,7 +56,7 @@ watch([()=>tenant.value?.id,()=>current.value?.id,()=>current.value?.status],([t
  async function poll(){
   try{
    const run=await request('@runs/'+id)
-   if(!live||tenant.value?.id!==team||current.value?.id!==id)return
+   if(!live||tenant.value?.id!==team||current.value?.id!==id||current.value.status!==status)return
    Object.assign(current.value,run)
    if(['QUEUED','RUNNING'].includes(run.status))timer=setTimeout(poll,1000)
   }catch(e){if(live){current.value=null;error.value='无法读取执行进度，请刷新并检查成员权限'}}
@@ -261,6 +261,8 @@ function publish(){
 <article v-if="current">
 <b>{{current.workflowId}} · v{{current.version}} · {{state[current.status]}}</b>
 <p v-if="current.worker">执行节点 {{current.worker}} · 第 {{current.attempt}} 次领取</p>
+<p v-if="current.lastFailure" role="status">第 {{current.lastFailure.attempt}} 次执行 · {{current.lastFailure.message}}（{{current.lastFailure.code}}）</p>
+<button v-if="['QUEUED','RUNNING'].includes(current.status)" @click="save('@runs/'+current.id+'/cancel',{})">停止运行</button>
 <p v-if="current.error" role="alert">{{current.error}}</p>
 <p v-if="current.model">{{current.model}} · {{current.mode}}</p><p v-for="step in current.steps">{{step.wave?'第 '+step.wave+' 批 · ':''}}{{tools[step.tool]}} · {{step.result}} · {{step.durationMs}} ms</p>
 <p role="status" v-if="current.status==='NEEDS_REVIEW'">已跳过草稿生成。请核对证据，补充问题后重新运行。</p>

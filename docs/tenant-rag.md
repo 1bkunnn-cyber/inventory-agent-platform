@@ -25,3 +25,7 @@ docker compose up -d --build --wait knowledge
 docker compose cp ops/rag_smoke.py knowledge:/tmp/rag_smoke.py
 docker compose exec -T knowledge python -B /tmp/rag_smoke.py
 ```
+
+## 关键词补充召回
+
+索引增加 fm_kb_term 倒排表。版本标识更新后，各租户首次查询会按版本清单重新同步。每个分块的词项与向量、版本在同一事务更新或删除。检索在同一读快照中独立取向量候选 64 条与词项匹配候选 32 条，合并去重后再排序。为限制 SQL 参数数量，仅使用去重排序后的前 128 个查询词项。两路都先限制租户和可见性。ops/rag_smoke.py 覆盖编号检索、权限收紧、撤下以及向量前 64 名遗漏时的词项补召回。

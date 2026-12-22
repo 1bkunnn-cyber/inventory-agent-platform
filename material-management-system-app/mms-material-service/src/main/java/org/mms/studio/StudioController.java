@@ -226,6 +226,7 @@ public class StudioController {
         if(async){
             result.put("status","QUEUED");
             result.put("attempt",0);
+            result.put("maxAttempts",StudioQueue.MAX_ATTEMPTS);
             try{
                 queue.enqueue(id,t,actor,key,hash,encode(result),encode(Map.of("nodes",graph,"body",body)));
             }catch(DuplicateKeyException ex){return replay(t,actor,key,hash);}
@@ -243,19 +244,30 @@ public class StudioController {
         var result=decode(job.payload());
         result.put("attempt",job.epoch());
         result.put("worker",job.worker());
-        boolean exhausted=job.epoch()>3;
-        result.put("status",exhausted?"FAILED":"RUNNING");
-        if(!queue.save(job,encode(result),job.checkpoint(),
-            exhausted?StudioQueue.Outcome.DONE:StudioQueue.Outcome.PROGRESS) || exhausted)return;
+        if(job.epoch()>StudioQueue.MAX_ATTEMPTS){
+            queue.fail(job,"LEASE_EXPIRED","执行租约过期，已达到尝试上限",false);
+            return;
+        }
+        result.put("maxAttempts",StudioQueue.MAX_ATTEMPTS);
+        result.put("status","RUNNING");
+        if(!queue.save(job,encode(result),job.checkpoint(),StudioQueue.Outcome.PROGRESS))return;
         try{
             var input=decode(job.input());
             var state=json.convertValue(decode(job.checkpoint()),Investigation.class);
             execute(job.tenant(),job.actor(),json.convertValue(input.get("body"),new TypeReference<>(){}),
                 nodes(input),result,state,job);
         }catch(RuntimeException ex){
-            boolean retry=job.epoch()<3 && !(ex instanceof ResponseStatusException r && r.getStatusCode().is4xxClientError());
-            // A failed checkpoint must never publish uncommitted steps.
-            queue.save(job,null,null,retry?StudioQueue.Outcome.RETRY:StudioQueue.Outcome.DONE);
+            if(ex instanceof ResponseStatusException response){
+                int status=response.getStatusCode().value();
+                if(status==401 || status==403)queue.fail(job,"ACCESS","执行权限已变更",false);
+                else if(status==408 || status==504)queue.fail(job,"TIMEOUT","工作流执行超时",true);
+                else if(status==429 || status>=500)queue.fail(job,"DEPENDENCY","依赖服务暂不可用",true);
+                else queue.fail(job,"VALIDATION","请检查输入参数和目标资源",false);
+            }else if(ex instanceof org.springframework.dao.DataAccessException){
+                queue.fail(job,"DATABASE","数据访问失败",true);
+            }else{
+                queue.fail(job,"EXECUTION","节点执行失败",true);
+            }
         }
     }
 
@@ -439,12 +451,17 @@ public class StudioController {
     public Map<String,Object> finish(@PathVariable("tenant") long t,@PathVariable("id") String id,@PathVariable("action") String action){
         admin(t);
         long actor=user.id();
+        // Follow worker lock order, then revoke the lease only after checking ownership.
+        if(action.equals("cancel"))
+            db.queryForList("SELECT uid FROM fm_worker_job WHERE uid=? FOR UPDATE",String.class,id);
         var run=db.query("SELECT payload FROM fm_execution WHERE uid=? AND tenant_id=? AND actor=? FOR UPDATE",
             (r,i)->decode(r.getString(1)),id,t,actor).stream().findFirst().orElseThrow(()->new ResponseStatusException(NOT_FOUND));
         if(!scope(t).equals(run.get("scope")))throw new ResponseStatusException(FORBIDDEN);
         String next=action.equals("confirm")?"CONFIRMED":"CANCELLED";
         if(next.equals(run.get("status")))return run;
-        if(!"WAITING_CONFIRMATION".equals(run.get("status")))throw new ResponseStatusException(CONFLICT);
+        if(action.equals("cancel") && Set.of("QUEUED","RUNNING").contains(run.get("status"))){
+            db.update("DELETE FROM fm_worker_job WHERE uid=?",id);
+        }else if(!"WAITING_CONFIRMATION".equals(run.get("status")))throw new ResponseStatusException(CONFLICT);
         if(next.equals("CONFIRMED")){
             Map<String,Object> draft=json.convertValue(run.get("draft"),new TypeReference<>(){});
             var order=flow.create(actor,t,draft);

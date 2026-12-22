@@ -1,7 +1,7 @@
 <script setup>
 defineProps({plan:{type:Object,required:true}})
 const labels={
- planner:'规划',inventory:'资源核验',operations:'业务核查',knowledge:'知识检索',reviewer:'复核',
+ replan:'调整调查计划',rechecked:'已二次核验',planner:'规划',inventory:'资源核验',operations:'业务核查',knowledge:'知识检索',reviewer:'复核',
  tenant:'租户数据',offline:'离线规则',openai:'模型推理',fallback:'降级规则',mixed:'混合模式',guard:'规则校验',
  policy:'制度检索',availability:'资源核验',orders:'业务查询',shortages:'缺货查询',overdue:'逾期查询',rooms:'会议室查询',
  approve:'通过',escalate:'转人工',finish:'结束调查',step_budget:'达到步数上限',time_budget:'达到时间上限',exhausted:'已遍历全部工具'

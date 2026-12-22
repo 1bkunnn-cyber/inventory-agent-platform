@@ -22,10 +22,11 @@ public class SpecialistTools {
         if(tool.equals("policy")){
             var member=flow.tenants(actor).stream().filter(m->String.valueOf(t).equals(String.valueOf(m.get("id"))))
                 .findFirst().orElseThrow(()->new ResponseStatusException(FORBIDDEN));
-            var hits=search.find(t,goal,"ADMIN".equals(member.get("role")));
-            if(hits.isEmpty())return "";
-            var hit=hits.getFirst();
-            return clip(hit.get("source")+" · "+hit.get("text"));
+            if(!FactCheck.required(goal).contains("policy"))return "";
+            var hits=search.find(t,FactCheck.policyQuery(goal),"ADMIN".equals(member.get("role")));
+            return hits.stream().filter(hit -> hit.get("source") != null && hit.get("text") != null)
+                .map(hit -> clip(hit.get("source")+" · "+hit.get("text")))
+                .filter(cited -> FactCheck.relevant(goal,cited)).findFirst().orElse("");
         }
         if(tool.equals("orders") || tool.equals("overdue")){
             var orders=flow.documents(actor,t);

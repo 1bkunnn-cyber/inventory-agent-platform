@@ -101,7 +101,36 @@ assert resumed['steps'][0] == run['steps'][0]
 assert [(s['node'], s['attempt']) for s in resumed['steps']] == [('policy', 1), ('orders', 2)]
 assert sql(f"SELECT COUNT(*) FROM fm_worker_job WHERE uid IN ('{other}','{uid}')") == '0'
 bad = call(api + '?async=true', dict(body, workflowId='purchase', requestKey=uuid4().hex))
-assert finish(bad['id'])['status'] == 'FAILED'
+failed = finish(bad['id'])
+assert failed['status'] == 'FAILED' and failed['attempt'] == 1
+assert failed['lastFailure']['code'] == 'VALIDATION' and failed['lastFailure']['retryDelaySeconds'] == 0
+
+# Future leases keep cancellation deterministic even with several active workers.
+for status, epoch in [('QUEUED', 0), ('RUNNING', 1), ('RUNNING', 3)]:
+    target = str(uuid4())
+    expiry = '-' if epoch == 3 else '+'
+    sql(f"""
+    START TRANSACTION;
+    INSERT INTO fm_execution
+    SELECT '{target}',tenant_id,actor,'{uuid4().hex}',fingerprint,
+      JSON_SET(payload,'$.id','{target}','$.status','{status}','$.attempt',{epoch},
+               '$.steps',JSON_ARRAY()),created_ms
+      FROM fm_execution WHERE uid='{uid}' AND tenant_id={tenant};
+    INSERT INTO fm_worker_job(uid,input_json,checkpoint_json,owner_id,epoch,ready_at)
+      VALUES('{target}',UNHEX('{data}'),'{{}}','{dead}',{epoch},NOW(6){expiry}INTERVAL 1 MINUTE);
+    COMMIT;
+    """)
+    if epoch == 3:
+        exhausted = finish(target)
+        assert exhausted['status'] == 'FAILED' and exhausted['lastFailure']['code'] == 'LEASE_EXPIRED'
+        assert exhausted['attempt'] == exhausted['maxAttempts'] == 3 and exhausted['steps'] == []
+    else:
+        path = f'{api}/{target}/cancel'
+        cancelled = call(path, {})
+        assert cancelled['status'] == 'CANCELLED' and call(path, {}) == cancelled
+        assert finish(target) == cancelled
+    assert sql(f"SELECT COUNT(*) FROM fm_worker_job WHERE uid='{target}'") == '0'
+print('Queued and running cancellation, idempotence and exhausted leases passed')
 print('Async DAG, replay, expired lease takeover, checkpoint and validation failure passed')
 
 if args.pause_replica:
