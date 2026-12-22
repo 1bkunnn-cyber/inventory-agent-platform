@@ -88,7 +88,7 @@ assert call(cancel, {})['status'] == call(cancel, {})['status'] == 'CANCELLED'
 assert call(tenant+'/documents') == []
 
 mysql = ['docker', 'compose', 'exec', '-T', 'db', 'sh', '-c',
-         'MYSQL_PWD="$MYSQL_PASSWORD" mysql -BN --unbuffered -h127.0.0.1 -umms "$MYSQL_DATABASE"']
+         'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -BN --unbuffered -h127.0.0.1 -umms "$MYSQL_DATABASE"']
 
 
 def sql(statement):
@@ -167,7 +167,7 @@ if args.pause_replica:
             time.sleep(1)
         else:
             raise AssertionError('Standby missed team takeover')
-        snapshot = f"""SELECT node_id,epoch,owner_id,status,result_json FROM fm_team_task
+        snapshot = f"""SELECT node_id,epoch,owner_id,status,HEX(result_json) FROM fm_team_task
                         WHERE team_id='{target}' ORDER BY position_no;
                         SELECT seq,kind FROM fm_team_message WHERE team_id='{target}' ORDER BY seq;"""
         before = sql(snapshot)
