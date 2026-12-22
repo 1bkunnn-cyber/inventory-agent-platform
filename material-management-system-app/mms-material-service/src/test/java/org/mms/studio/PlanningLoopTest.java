@@ -13,6 +13,23 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class PlanningLoopTest {
+    @Test void feedbackAblationUnderScarceBudget() throws Exception {
+        String goal="库存和订单";
+        var seed=planner(false).run(goal,3,t->t.equals("orders")?"可见单据 0 件 {}":"");
+        var cold=planner(false).run(goal,1,t->t.equals("orders")?"本次新记录":"");
+        var warm=planner(false).run(goal,1,List.of(seed),t->t.equals("orders")?"本次新记录":"");
+        assertTrue(cold.evidence().isEmpty());
+        assertEquals("availability",cold.trace().getFirst().action());
+        assertEquals("orders",warm.evidence().getFirst().tool());
+        assertEquals("本次新记录",warm.evidence().getFirst().content());
+        assertEquals("needs_review",warm.status());
+        assertEquals("orders",warm.trace().getFirst().observation());
+        assertTrue(warm.trace().stream().anyMatch(e->e.source().equals("history")
+            && e.observation().contains("availability 0/1") && e.observation().contains("orders 1/1")));
+        var unrelated=planner(false).run("库存和制度",1,List.of(seed),t->"");
+        assertFalse(unrelated.trace().stream().anyMatch(e->e.source().equals("history")));
+    }
+
     private static final String STOCK="库存共 1 项 采集卡 #1 可用 0";
 
     private PlanningLoop planner(boolean reject) throws Exception {
@@ -47,7 +64,7 @@ class PlanningLoopTest {
     }
     @Test void feedbackAndReview() throws Exception {
         var model=mock(ModelGateway.class);
-        var answers=new ArrayDeque<>(List.of("availability","shortages","finish","escalate"));
+        var answers=new ArrayDeque<>(List.of("availability","shortages","finish"));
         when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->{
             String next=answers.remove();
             if(next.equals("shortages")){
@@ -59,8 +76,9 @@ class PlanningLoopTest {
         });
         var result=new PlanningLoop(model,7).run("库存",5,t->"zero");
         assertEquals(2,result.steps());
-        assertEquals(4,result.modelCalls());
-        assertEquals(20,result.tokens());
+        assertEquals(3,result.modelCalls());
+        assertEquals("guard",result.trace().getLast().source());
+        assertEquals(15,result.tokens());
         assertEquals("needs_review",result.status());
     }
     @Test void incompleteAtBudget() throws Exception {

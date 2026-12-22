@@ -45,7 +45,23 @@ if args.require_model:
     assert a["mode"] == "openai" and a["modelCalls"] >= 3
 call(api+"plan", dict(body, goal="另一个目标"), status=409)
 small = call(api+"plan", dict(body, maxSteps=1, requestKey=uuid4().hex))
+assert not any(step["source"] == "history" for step in a["trace"])
+assert any(step["source"] == "history" and step["action"] == "rank" for step in small["trace"])
+assert small["trace"][-1]["source"]=="guard"
 assert small["status"] == "needs_review" and small["stopReason"] == "step_budget"
+# One step: an empty policy lookup should give way to live stock on the next similar goal.
+if not args.require_model:
+    def limited():
+        return call(api+"plan", dict(goal="查询库存和差旅制度", maxSteps=1, requestKey=uuid4().hex))
+    cold = limited()
+    assert not cold["evidence"] and cold["status"]=="needs_review"
+    warm = limited()
+    assert warm["status"]=="needs_review" and warm["evidence"][0]["tool"]=="availability"
+    assert any(s["source"]=="history" and "policy 0/1" in s["observation"] for s in warm["trace"])
+    assert call(api+"plans")[0]==warm
+    call(api+"documents",dict(title="差旅制度",body="申请差旅需提供行程计划并获得主管审批。",restricted=False))
+    reset=limited()
+    assert not any(s["source"]=="history" for s in reset["trace"])
 call(t+"/members", dict(userId=2, role="MEMBER", org="总部"))
 assert call(api+"plans", token=staff) == []
 print("planning OK", a["mode"], a["steps"], a["modelCalls"])

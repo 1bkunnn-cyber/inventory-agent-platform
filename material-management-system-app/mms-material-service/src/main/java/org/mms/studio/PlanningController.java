@@ -44,7 +44,11 @@ public class PlanningController {
     public List<Result> history(@PathVariable("tenant") long t){
         long actor=user.id();
         String expected=scope(t,actor);
-        var results=db.query("SELECT payload FROM fm_plan WHERE tenant_id=? AND actor=? AND scope_hash=? AND payload IS NOT NULL ORDER BY created_ms DESC LIMIT 20",
+        return recent(t,actor,expected);
+    }
+
+    private List<Result> recent(long t,long actor,String expected){
+        var results=db.query("SELECT payload FROM fm_plan WHERE tenant_id=? AND actor=? AND scope_hash=? AND payload IS NOT NULL ORDER BY created_ms DESC,request_key DESC LIMIT 20",
             (rs,i)->decode(rs.getString(1)),t,actor,expected);
         revalidate(t,actor,expected);
         return results;
@@ -83,7 +87,8 @@ public class PlanningController {
             }
         }
         try{
-            Result result=new PlanningLoop(models,actor,t,50000).run(req.goal(),req.maxSteps(),tool->tools.observe(tool,actor,t,req.goal()));
+            var prior=recent(t,actor,scope);
+            Result result=new PlanningLoop(models,actor,t,50000).run(req.goal(),req.maxSteps(),prior,tool->tools.observe(tool,actor,t,req.goal()));
             revalidate(t,actor,scope);
             if(db.update("UPDATE fm_plan SET payload=? WHERE tenant_id=? AND actor=? AND request_key=? AND owner_id=? AND lease_ms>? AND payload IS NULL",
                 json.writeValueAsString(result),t,actor,req.requestKey(),owner,System.currentTimeMillis())!=1)
