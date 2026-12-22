@@ -82,7 +82,21 @@ if($LocalModel){
     Write-Output 'local-qwen3 UP'
 }
 # The frontend must not inherit backend credentials.
-Start-DemoProcess knowledge python.exe 'search.py' "$root/ai/knowledge"
+$python="python.exe"
+if($LocalModel -and (Test-Path "$root/logs/flowmind/venv/Scripts/python.exe") -and (Test-Path "$root/logs/flowmind/encoder/model_quantized.onnx")){
+    $python="$root/logs/flowmind/venv/Scripts/python.exe"
+    & $python -c 'import numpy,tokenizers,onnxruntime'
+    if($LASTEXITCODE){throw 'Install ai/knowledge/requirements.txt into logs/flowmind/venv'}
+    $env:FLOW_ENCODER="$root/logs/flowmind/encoder"
+}
+try { Start-DemoProcess knowledge $python 'search.py' "$root/ai/knowledge" }
+finally { $env:FLOW_ENCODER=$null }
+$ready=$false
+for($attempt=0;$attempt -lt 30;$attempt++){
+    try { $null=Invoke-RestMethod http://127.0.0.1:18765/health -TimeoutSec 2 -ErrorAction Stop; $ready=$true; break }
+    catch { Start-Sleep -Seconds 1 }
+}
+if(!$ready){throw 'Knowledge service is not ready. Check logs/portfolio.'}
 Start-DemoProcess vue npm.cmd 'run dev -- --host 127.0.0.1 --port 15173 --strictPort' $web
 . "$PSScriptRoot/redis.ps1"
 if($Monitor){. "$PSScriptRoot/monitor.ps1"

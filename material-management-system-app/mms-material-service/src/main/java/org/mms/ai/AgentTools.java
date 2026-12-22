@@ -10,5 +10,6 @@ public interface AgentTools {
     record Result(String answer, List<Map<String,Object>> evidence, Map<String,Object> context, Map<String,Object> draft) {}
     List<Spec> specs();
     List<Call> plan(String message, Map<String,Object> context);
+    default List<Call> observe(Call call,Result result,Actor actor) { return List.of(); }
     Result execute(Call call, Actor actor);
 }

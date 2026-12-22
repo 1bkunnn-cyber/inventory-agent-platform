@@ -12,7 +12,8 @@ const route = useRoute()
 const account = useUserStore()
 const open = ref(false)
 const groups = [
- ['工作空间',['dashboard','工作台',Grid],['assistant','物资助手',ChatDotRound],['material-manage','库存台账',Box],['application-manage','领用申请',Tickets],['material-inbound-manage','入库管理',Download],['material-outbound-manage','出库管理',Upload],['stock-analysis','库存分析',DataAnalysis]],
+ ['业务协同',['dashboard','工作台',Grid],['flow','协同中心',Tickets],['studio','Agent Studio',Setting],['knowledge','团队知识库',Collection]],
+ ['库存与领用',['assistant','物资助手',ChatDotRound],['material-manage','库存台账',Box],['application-manage','领用申请',Tickets],['material-inbound-manage','入库管理',Download],['material-outbound-manage','出库管理',Upload],['stock-analysis','库存分析',DataAnalysis]],
  ['基础资料',['warehouse-manage','仓库管理',House],['material-type-manage','物资分类',Files],['transportation-manage','运输任务',Van],['vehicle-manage','车辆管理',Van]],
  ['组织与系统',['employee-manage','员工管理',User],['department-manage','部门管理',OfficeBuilding],['permission-manage','权限管理',Setting],['announcement-manage','公告管理',Bell],['news-manage','新闻管理',Collection],['feedback-manage','意见反馈',ChatLineSquare],['personal-center','个人中心',User],['front','信息门户',House]]
 ]
@@ -21,7 +22,7 @@ const title = computed(()=>route.path!='/front' && groups.flat().find(item=>'/'+
 function visible(path){
  if(role.value==='MANAGER') return true
  if(role.value==='ADMIN') return path!=='permission-manage'
- return ['dashboard','assistant','application-manage','material-inbound-manage','material-outbound-manage','personal-center','front'].includes(path)
+ return ['flow','studio','knowledge','dashboard','assistant','application-manage','material-inbound-manage','material-outbound-manage','personal-center','front'].includes(path)
 }
 watch(()=>route.path,()=>open.value=false)
 function logout(){account.logout();location.replace('/login')}

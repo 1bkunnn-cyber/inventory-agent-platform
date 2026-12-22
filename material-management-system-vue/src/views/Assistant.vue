@@ -6,6 +6,7 @@ import {useUserStore} from '@/stores/user'
 import AssistantInspector from '@/components/AssistantInspector.vue'
 import {ai,snapshots,statuses,tools,timestamp} from '@/plugins/assistant'
 
+const forceModel=ref(false)
 const manager=useUserStore().user.role==='MANAGER'
 const route=useRoute(),router=useRouter()
 const runs=ref([]),current=ref(null),input=ref(''),busy=ref(false),error=ref('')
@@ -17,7 +18,14 @@ const thread=computed(()=>{
  if(!selected)return []
  const index=runs.value.findIndex(r=>r.id===selected.id)
  if(index<0||!selected.conversationId)return [selected]
- return runs.value.slice(index).filter(r=>r.conversationId===selected.conversationId).reverse()
+  const branch=[],seen=new Set()
+ let node=selected
+ while(node&&!seen.has(node.id)){
+  seen.add(node.id)
+  branch.unshift(node)
+  node=node.parentRunId&&runs.value.find(r=>r.id===node.parentRunId&&r.conversationId===selected.conversationId)
+ }
+ return branch
 })
 const samples=manager?['调查库存异常','查看补货建议','查询领用审批流程']:['生成申请草稿','查询领用审批流程']
 const suggestions=['调查物资 # 的库存异常','物资 # 的补货建议','请查询知识库，领用申请需要哪些步骤？']
@@ -43,7 +51,7 @@ async function follow(run){
  controller=new AbortController()
  const signal=controller.signal
  stream.value='实时更新'
- try{await snapshots(run.id,signal,update)}catch{ /* fallback below */ }
+ for(let retry=0;retry<3&&!signal.aborted;retry++){if(retry){stream.value="重新连接";await new Promise(resolve=>setTimeout(resolve,800*retry))}try{await snapshots(run.id,signal,update)}catch{ /* polling below */ }}
  while(!signal.aborted){
   stream.value='定时同步'
   await new Promise(resolve=>setTimeout(resolve,2000))
@@ -70,7 +78,7 @@ async function runAction(action,run=current.value){
    return
   }
   if(action==='send'){
-   result=await ai('runs',{message,conversationId:run?.conversationId})
+   result=await ai('runs',{message,conversationId:run?.conversationId,parentRunId:run?.id,forceModel:forceModel.value})
    input.value=''
   }else if(action==='open'){
    result=await ai(path)
@@ -139,7 +147,7 @@ onMounted(()=>{
     <el-icon><ChatDotRound/></el-icon>
     <h2>{{manager?'从一条库存异常开始':'今天需要领用什么？'}}</h2>
     <p>{{manager?'输入物资名称或编号，核对库存变动与账实差异。':'说明物资、数量和用途，核对草稿后再提交。'}}</p>
-    <button v-for="(sample,i) in samples" :key="sample" @click="compose(manager?suggestions[i].replace('物资 # ','【物资名称】'):i?suggestions[2]:'帮我申请 1 件【物资名称】，用于日常办公')">{{sample}}</button>
+    <button v-if="manager" @click="compose('查询流水 #')">指定流水</button><button v-for="(sample,i) in samples" :key="sample" @click="compose(manager?suggestions[i].replace('物资 # ','【物资名称】'):i?suggestions[2]:'帮我申请 1 件【物资名称】，用于日常办公')">{{sample}}</button>
    </div>
    <article v-for="run in thread" :key="run.id">
     <button v-if="run.id!==current.id" class="record" :disabled="busy" @click="runAction('open',run)">{{timestamp(run.createdAt)}} · {{statuses[run.status]}} · 查看本轮</button>
@@ -148,7 +156,7 @@ onMounted(()=>{
     <details v-if="run.steps?.length" :open="run.status==='RUNNING'">
      <summary><el-icon><Clock/></el-icon> 步骤回放 · {{run.steps.length}}</summary>
      <div class="step" v-for="(step,i) in run.steps" :key="i">
-      <b>{{i+1}}. {{tools[step.name]||step.name}}</b>
+      <b>{{i+1}}. {{tools[step.name]||step.name}} {{step.durationMs!=null?step.durationMs+' ms':''}}</b>
       <div>{{step.answer}}</div>
       <small v-if="step.args">参数 {{step.args}}</small>
      </div>
@@ -173,7 +181,7 @@ onMounted(()=>{
   <template v-else>
    <el-button v-if="['FAILED','CANCELLED'].includes(current?.status)" :disabled="busy" @click="runAction('resume')">恢复任务</el-button>
    <div class="composer">
-    <textarea ref="editor" v-model="input" :disabled="busy" maxlength="1000" rows="3" placeholder="输入物资名称、编号或问题…" @keydown.ctrl.enter.prevent="send"/>
+    <label v-if="manager"><input type="checkbox" v-model="forceModel"> 请求模型规划</label><textarea ref="editor" v-model="input" :disabled="busy" maxlength="1000" rows="3" placeholder="输入物资名称、编号或问题…" @keydown.ctrl.enter.prevent="send"/>
     <div><small>{{input.includes('【物资名称】')?'请替换物资名称':'Ctrl + Enter 发送'}}</small><el-button type="primary" :icon="Position" :disabled="!input.trim()||busy||input.includes('【物资名称】')" @click="send">发送</el-button></div>
    </div>
   </template>

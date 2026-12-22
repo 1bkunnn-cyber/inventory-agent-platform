@@ -23,7 +23,7 @@ async function login(){
 <div class="login">
 <section>
  <strong><el-icon><Box/></el-icon> {{ projectStore.getProjectName }}</strong>
- <div><small>INVENTORY AGENT PLATFORM</small><h1>库存与领用工作台</h1></div>
+ <div><small>INTELLIGENT OPERATIONS</small><h1>智能业务协同平台</h1></div>
  <svg viewBox="0 0 560 335" aria-hidden="true">
   <defs>
    <g id="crate" stroke="#254ea6" stroke-width="1.4" stroke-linejoin="round">

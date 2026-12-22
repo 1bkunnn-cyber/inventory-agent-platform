@@ -43,29 +43,77 @@ def index():
               ON CONFLICT (id) DO UPDATE SET digest=excluded.digest, restricted=excluded.restricted,embedding=excluded.embedding
               WHERE handbook.digest IS DISTINCT FROM excluded.digest""",(d['id'],d['hash'],d['private'],str(d['embedding'])))
         db.execute('DELETE FROM handbook WHERE NOT (id=ANY(%s))',([x['id'] for x in DOCS],))
-def search(query,manager):
+from functools import lru_cache
+ENCODER=os.getenv("FLOW_ENCODER")
+if ENCODER:
+    import numpy as np
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+    tok=Tokenizer.from_file(str(Path(ENCODER)/"tokenizer.json"))
+    tok.enable_truncation(max_length=512)
+    opts=ort.SessionOptions()
+    opts.intra_op_num_threads=2
+    model=ort.InferenceSession(str(Path(ENCODER)/"model_quantized.onnx"),opts,providers=['CPUExecutionProvider'])
+
+@lru_cache(maxsize=512)
+def encode(text):
+    x=tok.encode(text)
+    inputs=dict(input_ids=x.ids,attention_mask=x.attention_mask,token_type_ids=x.type_ids)
+    data={k.name:np.array([inputs[k.name]],dtype=np.int64) for k in model.get_inputs()}
+    v=model.run(None,data)[0][0,0]
+    return v/max(np.linalg.norm(v),1e-9)
+
+def chunks(extra,manager):
+    for d in extra:
+        if d.get('restricted') and not manager:continue
+        body=d['body']
+        for i in range(0,len(body),420):
+            text=body[i:i+480]
+            uid=f"{d['id']}@{d['revision']}.{i//420+1}"
+            yield dict(id=uid,title=d['title'],text=text,source=f"{d['title']} · v{d['revision']} §{i//420+1}",
+                       embedding=vector(terms(d['title']+' '+text)))
+
+def search(query,manager,extra=()):
     docs=[x for x in DOCS if manager or not x['private']]
+    custom=list(chunks(extra,manager))
+    query=re.sub(r'^手册规定[：:]','',query)
     q=set(terms(query))
     if not q:return []
     v=vector(q)
+    sim={}
     if DSN:
         import psycopg
         with psycopg.connect(DSN,connect_timeout=3) as db:
             sim=dict(db.execute("""SELECT id,1-(embedding <=> %s::vector) FROM handbook
                    WHERE NOT restricted OR %s ORDER BY 2 DESC LIMIT 24""",(str(v),manager)))
-    else:sim={d['id']:sum(a*b for a,b in zip(v,d['embedding'])) for d in docs}
+    for d in (custom if DSN else docs+custom):
+        sim[d['id']]=sum(a*b for a,b in zip(v,d['embedding']))
+    docs+=custom
     tokens={d['id']:Counter(terms(d['title']+' '+d['text'])) for d in docs}
     df=Counter(t for words in tokens.values() for t in words)
     result=[]
+    dense={}
+    if ENCODER:
+        query_embedding=encode(query)
+        dense={d['id']:float(query_embedding@encode(d['title']+' '+d['text'])) for d in docs}
     for d in docs:
         words=tokens[d['id']]
         hits=q & words.keys()
-        if not hits:continue
         bm=sum(math.log(1+(len(docs)-df[t]+.5)/(df[t]+.5))*words[t]*2.2/(words[t]+1.2) for t in hits)
         title=len(q.intersection(terms(d['title'])))
-        score=round(bm+2*sim.get(d['id'],0)+1.5*title,4)
+        cosine=dense.get(d['id'],0)
+        coverage=len(hits)/len(q)
+        # Treat thin lexical overlap as insufficient evidence outside the curated subject.
+        if not hits and cosine<0.71:continue
+        if custom and d in custom:
+            if coverage<0.12 and not title and cosine<0.68:continue
+        else:
+            if coverage<0.24 and cosine<0.68:continue
+
+        score=round(bm+2*sim.get(d['id'],0)+1.5*title+cosine*4,4)
         result.append(dict(score=score,**{k:d[k] for k in ['id','title','text','source']}))
     return sorted(result,key=lambda d:(-d['score'],d['id']))[:5]
+
 class Handler(BaseHTTPRequestHandler):
     def send_json(self,result):
         data=json.dumps(result,ensure_ascii=False).encode()
@@ -76,15 +124,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
     def do_GET(self):
         if self.path!='/health':return self.send_error(404)
-        self.send_json(dict(store='pgvector' if DSN else 'memory',chunks=len(DOCS)))
+        self.send_json(dict(store='pgvector' if DSN else 'memory',chunks=len(DOCS),encoder='bge-small-zh' if ENCODER else 'hash'))
     def do_POST(self):
         if self.path!='/search':return self.send_error(404)
         try:
             n=int(self.headers.get('Content-Length',0))
-            if not 0<n<=8192:raise ValueError()
+            if not 0<n<=4000000:raise ValueError()
             req=json.loads(self.rfile.read(n))
             if not isinstance(req['query'],str) or len(req['query'])>1000:raise ValueError()
-            self.send_json(search(req['query'],req.get('manager') is True))
+            self.send_json(search(req['query'],req.get('manager') is True,req.get('documents',[])))
         except (ValueError,KeyError,TypeError):self.send_error(400)
         except Exception:self.send_error(503)
     def log_message(self,*args):pass

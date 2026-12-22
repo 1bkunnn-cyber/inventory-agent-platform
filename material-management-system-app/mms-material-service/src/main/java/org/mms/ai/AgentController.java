@@ -25,11 +25,11 @@ public class AgentController {
         var u=user.user();
         return new Actor(u.getId(),"MANAGER".equals(u.getRole()));
     }
-    record Input(String message,String conversationId) {}
+    record Input(String message,String conversationId,String parentRunId,boolean forceModel) {}
 
     @PostMapping
     public Run start(@RequestBody Input input) {
-        return runtime.start(actor(),input.message(),input.conversationId());
+        return runtime.start(actor(),input.message(),input.conversationId(),input.parentRunId(),input.forceModel());
     }
     @GetMapping
     public List<Run> history() { return store.history(actor()); }

@@ -1,4 +1,4 @@
-name: Verify inventory platform
+name: Verify FlowMind
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -71,6 +71,13 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/mcp"
           "$RUNNER_TEMP/mcp/bin/pip" install -r ai/mcp/requirements.txt
           MMS_API=http://127.0.0.1:25173/api "$RUNNER_TEMP/mcp/bin/python" ai/mcp/check.py
+      - name: Verify FlowMind workflows and execution history
+        run: |
+          "$RUNNER_TEMP/mcp/bin/pip" install requests
+          "$RUNNER_TEMP/mcp/bin/python" ops/flow_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/studio_smoke.py
+          python3 ops/harness_smoke.py
+          python3 ai/eval/retrieval.py
       - name: Replace static discovery with Nacos and two material replicas
         run: |
           docker compose down
@@ -80,6 +87,7 @@ jobs:
         run: |
           python3 ops/failover.py
           python3 ops/smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/studio_smoke.py
       - name: Collect failure diagnostics
         if: failure()
         run: |

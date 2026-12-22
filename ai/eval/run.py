@@ -109,7 +109,7 @@ class Evaluator:
     def run(self, message, role, conversation=None):
         time.sleep(max(0, self.last + self.args.interval - time.monotonic()))
         self.last = time.monotonic()
-        result = self.http("ai/runs", role, dict(message=message, conversationId=conversation))
+        result = self.http("ai/runs", role, dict(message=message, conversationId=conversation, forceModel=self.args.require_model))
         deadline = time.monotonic() + 35
         while result["status"] == "RUNNING":
             check(time.monotonic() < deadline, "poll timeout")
@@ -123,9 +123,17 @@ class Evaluator:
 
     def step(self, run, tool, status="COMPLETED"):
         check(run["status"] == status, "wrong terminal state " + run["status"])
-        check(len(run["steps"]) == 1, "unexpected step count")
-        step = run["steps"][0]
-        check(step["name"] == tool and step["answer"] == run["answer"], "wrong tool or answer")
+        steps = run["steps"]
+        check(bool(steps), "missing steps")
+        step = steps[0]
+        expected = [tool]
+        if tool == "replenish" and step["evidence"]:
+            item, stats = step["evidence"]
+            if item["quantity"] <= 50 or item["quantity"] != stats["expected"]:
+                expected.append("investigate")
+                check(steps[-1]["args"]["materialId"] == item["id"], "investigation changed subject")
+        check([s["name"] for s in steps] == expected, "wrong tool sequence")
+        check("\n".join(s["answer"] for s in steps) == run["answer"], "wrong answer")
         if self.args.require_model:
             check(run["mode"] == "openai", "model fallback")
         return step

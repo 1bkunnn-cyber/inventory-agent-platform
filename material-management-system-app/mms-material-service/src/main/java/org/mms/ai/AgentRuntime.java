@@ -39,17 +39,26 @@ public class AgentRuntime {
     }
 
     Run start(Actor actor,String message,String conversation) {
+        return start(actor,message,conversation,null,false);
+    }
+
+    Run start(Actor actor,String message,String conversation,String parent,boolean force) {
         if (message==null || message.isBlank() || message.length()>1000 ||
                 (conversation!=null && conversation.length()>36) ||
                 message.matches("(?is).*(bearer\\s+|eyJ[\\w-]+\\.|sk-[\\w-]{10,}).*"))
             throw new ResponseStatusException(BAD_REQUEST,"请输入 1 至 1000 字且不含令牌的问题");
-        return launch(store.create(actor,message.strip(),conversation));
+        return launch(store.create(actor,message.strip(),conversation,parent,force));
     }
 
     Run resume(Actor actor,String id) {
         var e=store.get(actor,id,false);
         Run r=e.run;
         if (!Set.of("CANCELLED","FAILED").contains(r.status)) throw new ResponseStatusException(CONFLICT);
+        if(r.attempt>=3) throw new ResponseStatusException(CONFLICT,"恢复次数已用完");
+        r.attempts.add(new Attempt(r.attempt,r.status,List.copyOf(r.steps),r.model,r.tokens,r.durationMs,r.answer));
+        r.attempt++;
+        e.context.clear();
+        e.context.putAll(r.initialContext);
         r.status="RUNNING";
         r.steps.clear();
         r.draft=null;
@@ -87,7 +96,7 @@ public class AgentRuntime {
         Run r=e.run;
         try {
             store.check(e.actor);
-            var plan=planner.plan(r.message,Map.copyOf(e.context),e.actor);
+            var plan=planner.plan(r.message,Map.copyOf(e.context),e.actor,r.forceModel);
             r.mode=plan.mode();
             r.model=plan.model();
             r.tokens=plan.tokens();
@@ -99,17 +108,36 @@ public class AgentRuntime {
             meters.counter("mms.agent.tokens").increment(r.tokens);
             if (!store.save(e)) return;
             if (plan.calls().size()>6) throw new IllegalArgumentException();
-            for (Call call:plan.calls()) {
+            if(r.tokens>8192) throw new IllegalStateException();
+            var queue=new ArrayDeque<>(plan.calls());
+            var visited=new HashSet<Call>();
+            while(!queue.isEmpty()) {
+                Call call=queue.removeFirst();
+                if(!visited.add(call) || visited.size()>6) throw new IllegalStateException();
                 checkDeadline(start);
                 var binding=bindings.get(call.name());
                 if (binding==null || (binding.spec.managerOnly() && !e.actor.manager()))
                     throw new ResponseStatusException(FORBIDDEN);
                 store.check(e.actor);
-                Result result=meters.timer("mms.agent.tool","name",binding.spec.name())
+                long tick=System.nanoTime();
+                Result result;
+                try {
+                    result=meters.timer("mms.agent.tool","name",binding.spec.name())
                         .record(()->binding.tools.execute(call,e.actor));
-                checkDeadline(start);
-                r.steps.add(new Step(call.name(),call.args(),result.answer(),result.evidence()));
+                    checkDeadline(start);
+                } catch(RuntimeException ex) {
+                    r.steps.add(new Step(call.name(),call.args(),"执行失败",List.of(),
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-tick),"FAILED",r.attempt));
+                    throw ex;
+                }
+                r.steps.add(new Step(call.name(),call.args(),result.answer(),result.evidence(),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-tick),"COMPLETED",r.attempt));
+                var next=binding.tools.observe(call,result,e.actor);
+                if(next.size()+visited.size()+queue.size()>6 || next.stream().anyMatch(c->"draft".equals(c.name())))
+                    throw new IllegalArgumentException();
+                queue.addAll(next);
                 r.answer+=(r.answer.isEmpty() ? "" : "\n")+result.answer();
+                if(binding.tools instanceof InventoryTools) e.context.remove("materialId");
                 e.context.putAll(result.context());
                 if (result.draft()!=null) {
                     if (r.draft!=null || !"draft".equals(call.name())) throw new IllegalArgumentException();

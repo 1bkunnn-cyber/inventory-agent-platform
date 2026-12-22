@@ -6,6 +6,7 @@ import { useUserStore } from '@/stores/user';
 import { usePermissionStore } from '@/stores/permission';
 
 const routes = [
+  ...['flow','studio','knowledge'].map(path=>({path:'/'+path,component:()=>import('@/views/Flow.vue')})),
   { path: '/assistant', component: () => import('@/views/Assistant.vue') },
   { path: '/', redirect: '/dashboard' },
   { path: '/dashboard', name: 'Dashboard', component: () => import('@/views/DashboardView.vue') },
@@ -66,7 +67,7 @@ router.beforeEach(async (to, from, next) => {
   }
 
   if (to.path === '/permission-manage' && userRole !== 'MANAGER') return next('/dashboard');
-  if (to.path === '/assistant') return next();
+  if (['/flow','/studio','/knowledge','/assistant'].includes(to.path)) return next();
   if (['/dashboard','/application-manage','/material-inbound-manage','/material-outbound-manage','/personal-center'].includes(to.path)) return next();
   // 3. 管理员和经理角色默认拥有全量权限
   if (userRole === 'ADMIN' || userRole === 'MANAGER') {

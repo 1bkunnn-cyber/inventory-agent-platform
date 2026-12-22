@@ -74,6 +74,44 @@ class AgentRuntimeTest {
         assertEquals("COMPLETED",finish(runtime.resume(staff,stale.run.id)).status);
     }
 
+    @Test void explicitBranchAndAttempts() throws Exception {
+        db.execute("insert into materials values(6,'电池',10,'M-0006')");
+        var first=finish(runtime.start(staff,"查传感器库存",null));
+        var second=finish(runtime.start(staff,"查电池库存",first.conversationId));
+        var draft=finish(runtime.start(staff,"申请 2 个",first.conversationId,first.id,false));
+        assertEquals(5,draft.draft.get("materialId"));
+        assertEquals(first.id,draft.parentRunId);
+        assertThrows(ResponseStatusException.class,()->runtime.start(staff,"申请 2 个","other",second.id,false));
+        runtime.cancel(staff,draft.id);
+        var retry=finish(runtime.resume(staff,draft.id));
+        assertEquals(2,retry.attempt);
+        assertEquals("CANCELLED",retry.attempts.getFirst().status());
+        assertEquals(1,retry.attempts.getFirst().steps().size());
+        assertEquals(5,retry.draft.get("materialId"));
+    }
+
+    @Test void backupAndQuota() throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        try {
+            server.createContext("/backup",exchange->{
+                byte[] data=json.writeValueAsBytes(Map.of("choices",List.of(Map.of("message",
+                        Map.of("content",json.writeValueAsString(Map.of("tool","lookup")))))));
+                exchange.sendResponseHeaders(200,data.length);
+                exchange.getResponseBody().write(data);
+                exchange.close();
+            });
+            server.start();
+            String url="http://127.0.0.1:"+server.getAddress().getPort();
+            var gateway=new ModelGateway(json,url+"/bad","primary","",true,url+"/backup","backup","",2);
+            var planner=new AgentPlanner(tools,gateway,false);
+            assertEquals("offline",planner.plan("传感器库存",Map.of(),staff).mode());
+            var selected=gateway.choose(2,"库存",List.of("other","lookup"));
+            assertEquals("lookup",selected.choice());
+            assertEquals("backup",selected.model());
+            assertEquals("fallback",gateway.choose(2,"库存",List.of("lookup")).mode());
+        } finally {server.stop(0);}
+    }
+
     @Test void isolationAndGuard() throws Exception {
         var denial=new AgentPlanner(tools,json,"http://127.0.0.1:1","fixture","",true)
                 .plan("调查传感器账差",Map.of(),staff);

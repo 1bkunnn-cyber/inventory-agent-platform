@@ -11,9 +11,9 @@ export const useProjectStore = defineStore('project', {
   state: () => ({
 
     projectInfo: {
-      projectName: '智能库存管理平台',
+      projectName: 'FlowMind',
       projecVersion: '1.0.0',
-      projecDescription: '库存对账、领用审批与智能助手',
+      projecDescription: '智能业务协同平台',
 
     } as ProjectInfo,
   }),

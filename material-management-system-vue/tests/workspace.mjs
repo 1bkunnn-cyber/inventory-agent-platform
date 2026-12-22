@@ -21,7 +21,7 @@ async function run(role,width){
  const writes=[]
  const keys=[]
  const run={id:'r1',conversationId:'c1',message:'申请手套',status:'RUNNING',steps:[],mode:'offline',tokens:0}
- let confirms=0
+ let confirms=0, studioConfirms=0, started=false
  const manager=role==='MANAGER'
  const account={id:manager?1:2,role,username:manager?'manager':'staff',token:'fixture'}
  await page.route('**/*',async route=>{
@@ -31,6 +31,28 @@ async function run(role,width){
      const file=assets.get(path.includes('.')?path:'/index.html')
      if(!file)return route.abort()
      return route.fulfill({body:file,contentType:path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html'})
+   }
+   if(path.startsWith('/api/flow/')){
+     const fixtures={
+       tenants:[{id:1,name:'研发团队',role:manager?'ADMIN':'MEMBER',userId:account.id}],
+       workflows:[{id:'support',name:'设备报修',version:1,nodes:[{id:'a',tool:'policy',after:[]}]}],
+       documents:[{id:3,title:'测试记录',body:'设备管理制度',status:'PENDING',type:'TICKET'}],
+       runs:[{id:12,message:'现场报修',steps:[{tool:'policy',result:'已查验'}],status:studioConfirms?'CONFIRMED':'WAITING_CONFIRMATION',orderId:studioConfirms?52:null,draft:{title:'测试草稿'}}]
+     }
+     if(path.endsWith('/runs')&&req.method()==='POST'){
+       const input=req.postDataJSON()
+       assert.equal(input.workflowId,'support')
+       assert.equal(input.message,'设备故障')
+       assert.ok(input.requestKey)
+       started=true
+       return route.fulfill({json:fixtures.runs[0]})
+     }
+     if(path.endsWith('/runs/12/confirm')){
+       studioConfirms++
+       return route.fulfill({json:{id:12,status:'CONFIRMED',orderId:52}})
+     }
+     if(path.endsWith('/runs')&&!started)return route.fulfill({json:[]})
+     return route.fulfill({json:fixtures[path.split('/').at(-1)]||[]})
    }
    const send=data=>route.fulfill({json:{code:200,data}})
    if(path==='/api/users/login')return send(account)
@@ -80,13 +102,13 @@ async function run(role,width){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow '+page.url())
  }
  await page.goto('http://workspace.test/login')
- assert.equal(await page.title(),'智能库存管理平台 · Inventory Agent Platform')
- await page.locator('.login strong').filter({hasText:'智能库存管理平台'}).waitFor()
+ assert.equal(await page.title(),'FlowMind · 智能业务协同平台')
+ await page.locator('.login strong').filter({hasText:'FlowMind'}).waitFor()
  await page.getByPlaceholder('请输入用户名').fill(account.username)
  await page.getByPlaceholder('请输入密码').fill('fixture-only')
  await button('登录').click()
  await page.getByText('库存概览').waitFor()
- assert.equal((await page.locator('aside strong').innerText()).trim(),'智能库存管理平台')
+ assert.equal((await page.locator('aside strong').innerText()).trim(),'FlowMind')
  await page.locator('.cards b').first().getByText('21').waitFor()
  await fits()
  await navigate('领用申请')
@@ -163,6 +185,20 @@ async function run(role,width){
    await button('评测').click()
    await page.getByText('3 / 4 项通过').waitFor()
  }
+ await fits()
+ await navigate('协同中心')
+ await button('处理与记录').click()
+ await page.getByPlaceholder('处理意见').or(page.getByText('发起业务')).last().waitFor()
+ await fits()
+ await navigate('Agent Studio')
+ await page.getByPlaceholder('描述需要处理的问题').fill('设备故障')
+ await button('运行工作流').click()
+ await button('确认创建单据').click()
+ await page.getByText('查看业务单据 #52',{exact:false}).waitFor()
+ assert.equal(studioConfirms,1)
+ await fits()
+ await navigate('团队知识库')
+ await page.getByText('设备管理制度',{exact:true}).waitFor()
  await fits()
  await page.close()
  console.log(role,width,'passed')

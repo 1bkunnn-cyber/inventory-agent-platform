@@ -44,7 +44,7 @@ export const statuses = {
   RUNNING:'处理中', WAITING_CONFIRMATION:'待确认', CANCELLED:'已取消',
   FAILED:'执行失败', COMPLETED:'已完成', CONFIRMED:'已提交'
 }
-export const tools = {lookup:'查询库存',investigate:'库存调查',replenish:'补货建议',draft:'申请草稿',knowledge:'知识检索'}
+export const tools = {movement:'指定流水',lookup:'查询库存',investigate:'库存调查',replenish:'补货建议',draft:'申请草稿',knowledge:'知识检索'}
 export const modes = {offline:'本地规则',openai:'模型推理',fallback:'规则回退'}
 export const timestamp = value => {
   if (!value || isNaN(Date.parse(value))) return '—'

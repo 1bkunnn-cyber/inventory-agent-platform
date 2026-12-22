@@ -66,6 +66,45 @@ class InventoryToolsTest {
         assertTrue(ask("工业路由器补货建议",manager).answer().contains("暂缓"));
     }
 
+    @Test void runtimeFollowsMismatch() throws Exception {
+        db.execute("create table users(id bigint,role varchar)");
+        db.execute("insert into users values(1,'MANAGER')");
+        db.execute(java.nio.file.Files.readString(java.nio.file.Path.of("../../demo/V6__agent.sql")));
+        db.execute("update stock_reconciliation set expected=26 where id=2");
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var store=new AgentStore(db,json);
+        List<AgentTools> registry=List.of(tools);
+        var runtime=new AgentRuntime(new AgentPlanner(registry,json,"","","",false),store,null,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry(),registry);
+        var run=runtime.start(manager,"物资 #2 补货建议",null);
+        for(int i=0;i<200 && "RUNNING".equals(run.status);i++){
+            Thread.sleep(20);
+            run=store.get(manager,run.id,false).run;
+        }
+        assertEquals("COMPLETED",run.status);
+        assertEquals(List.of("replenish","investigate"),run.steps.stream().map(AgentStore.Step::name).toList());
+        assertEquals(2,run.steps.getLast().args().get("materialId"));
+    }
+
+    @Test void exactMovementAndObservation() {
+        db.execute("insert into stock_movement values(7,2,'OUTBOUND',9,-4,now()),(8,2,'OUTBOUND',10,-2,now())");
+        var result=ask("查流水 #7",manager);
+        assertEquals(2L,result.context().get("materialId"));
+        assertTrue(result.answer().contains("流水 #7"));
+        assertFalse(result.answer().contains("流水 #8"));
+        assertTrue(ask("物资 #5 流水 #7",manager).evidence().isEmpty());
+        assertTrue(ask("流水 #999",manager).evidence().isEmpty());
+        assertThrows(ResponseStatusException.class,()->ask("流水 #7",staff));
+        var call=tools.plan("物资 #2 补货建议",Map.of()).getFirst();
+        assertEquals("investigate",tools.observe(call,tools.execute(call,manager),manager).getFirst().name());
+        var high=tools.plan("物资 #5 补货建议",Map.of()).getFirst();
+        assertTrue(tools.observe(high,tools.execute(high,manager),manager).isEmpty());
+        db.execute("update stock_reconciliation set expected=310 where id=5");
+        assertEquals("investigate",tools.observe(high,tools.execute(high,manager),manager).getFirst().name());
+        db.execute("update stock_reconciliation set expected=26 where id=2");
+        assertEquals("investigate",tools.observe(call,tools.execute(call,manager),manager).getFirst().name());
+    }
+
     @Test
     void replenishmentWindow() {
         db.execute("insert into stock_movement values(7,2,'OUTBOUND',9,-4,now()),(8,2,'OUTBOUND',10,-10,timestampadd(day,-31,now()))");

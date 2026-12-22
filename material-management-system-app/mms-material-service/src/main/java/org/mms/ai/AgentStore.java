@@ -17,13 +17,20 @@ class AgentStore {
         public String mode = "offline", model = "rules-v1", createdAt = Instant.now().toString();
         public String promptVersion = "inventory-tools-v1";
         public java.math.BigDecimal estimatedUsd;
+        public String parentRunId;
+        public boolean forceModel;
+        public int attempt=1;
+        public List<Attempt> attempts=new ArrayList<>();
+        public Map<String,Object> initialContext=Map.of();
         public int tokens;
         public long durationMs;
         public Long applicationId;
         public List<Step> steps = new ArrayList<>();
         public Map<String,Object> draft;
     }
-    record Step(String name, Map<String,Object> args, String answer, List<Map<String,Object>> evidence) {}
+    record Step(String name, Map<String,Object> args, String answer, List<Map<String,Object>> evidence,
+                long durationMs,String status,int attempt) {}
+    record Attempt(int attempt,String status,List<Step> steps,String model,int tokens,long durationMs,String answer) {}
     static class Entry {
         final Run run;
         final Actor actor;
@@ -56,17 +63,31 @@ class AgentStore {
         if (actor.manager() != "MANAGER".equals(role)) throw new ResponseStatusException(FORBIDDEN);
     }
     Entry create(Actor actor,String message,String conversation) {
+        return create(actor,message,conversation,null,false);
+    }
+    Entry create(Actor actor,String message,String conversation,String parent,boolean force) {
         Run r=new Run();
+        r.forceModel=force;
+        if(parent!=null) {
+            var entry=get(actor,parent,false);
+            if(conversation!=null && !entry.run.conversationId.equals(conversation)) throw new ResponseStatusException(NOT_FOUND);
+            conversation=entry.run.conversationId;
+        }
         r.message=message;
         Map<String,Object> context=new HashMap<>();
         if (conversation==null || conversation.isBlank()) r.conversationId=UUID.randomUUID().toString();
         else {
             var previous=db.queryForList("""
-                    SELECT context_json FROM ai_runs WHERE actor_id=? AND manager_scope=? AND conversation_id=?
-                    ORDER BY created_ms DESC LIMIT 1
+                    SELECT id FROM ai_runs WHERE actor_id=? AND manager_scope=? AND conversation_id=?
+                    ORDER BY created_ms DESC,id DESC LIMIT 1
                     """,String.class,actor.id(),actor.manager(),conversation);
             if(previous.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
-            context.putAll(decode(previous.getFirst(),Map.class));
+            r.parentRunId=parent==null ? previous.getFirst() : parent;
+            var source=get(actor,r.parentRunId,false);
+            if(!Set.of("COMPLETED","WAITING_CONFIRMATION","CONFIRMED").contains(source.run.status))
+                throw new ResponseStatusException(CONFLICT);
+            context.putAll(source.context);
+            r.initialContext=Map.copyOf(context);
             r.conversationId=conversation;
         }
         long now=System.currentTimeMillis();

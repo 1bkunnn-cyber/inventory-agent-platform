@@ -18,6 +18,7 @@ public class InventoryTools implements AgentTools {
     private final JdbcTemplate db;
     private static final int LOW = 50;
     private static final Pattern ID = Pattern.compile("(?i)(?:物资\\s*(?:ID|编号)?|ID|#)\\s*[:：#]?\\s*(\\d+)(?!\\d|\\s*[个台件只])");
+    private static final Pattern MOVEMENT=Pattern.compile("(?i)流水(?:号|编号|ID)?\\s*[:：#]?\\s*(\\d+)");
     private static final Pattern QTY = Pattern.compile("(?<![.\\d+\\-])(\\d+)\\s*(?:个|台|件|只|份|套|卷|箱|包|条|张|支|块|把|盒|根|米|本|瓶|枚)");
     private record Item(long id, String name, int quantity) {}
 
@@ -27,6 +28,8 @@ public class InventoryTools implements AgentTools {
         Map<String,Object> one = Map.of("type","object", "properties", Map.of("materialId", number),
                 "required",List.of("materialId"), "additionalProperties",false);
         return List.of(new Spec("lookup","查询指定物资的当前库存",one,false),
+                new Spec("movement","核验指定流水与物资",Map.of("type","object","properties",
+                        Map.of("materialId",number,"movementId",number),"required",List.of("movementId"),"additionalProperties",false),true),
                 new Spec("investigate","调查账差、单据、流水与告警回执",one,true),
                 new Spec("replenish","统计近30天出库及库存预警缺口",one,true),
                 new Spec("draft","生成本人领用草稿，等待人工确认",Map.of("type","object",
@@ -48,6 +51,14 @@ public class InventoryTools implements AgentTools {
         else return List.of();
         var args = new LinkedHashMap<String,Object>();
         String subject = text.split("用于|用途[:：]|原因[:：]",2)[0];
+        var movement=MOVEMENT.matcher(subject);
+        boolean exact=movement.find();
+        if(exact) {
+            tool="movement";
+            args.put("movementId",parse(movement.group(1)));
+            if(movement.find()) return List.of(new Call(tool,Map.of()));
+            subject=movement.replaceAll("流水");
+        }
         var ids = db.query("""
                 SELECT id FROM materials WHERE (name <> '' AND LOCATE(name, ?) > 0)
                 OR (material_number <> '' AND LOCATE(material_number, ?) > 0) LIMIT 2
@@ -60,6 +71,8 @@ public class InventoryTools implements AgentTools {
         else if (ids.isEmpty() && context != null && context.containsKey("materialId")
                 && subject.matches("(它|这个|该物资|那|再|继续|请|帮我|查一下|查看|给我|需要|的|还|呢|要|一下|有|多少|吗|[，。？?\\s]|补货|建议|库存|回执|流水|告警|调查|异常|对账|申请|领用|[0-9个台件只])+"))
             args.put("materialId",context.get("materialId"));
+        if(exact && !args.containsKey("materialId") && (!ids.isEmpty() || ID.matcher(subject).find()))
+            return List.of(new Call(tool,Map.of()));
         if (tool.equals("draft")) {
             var qty = QTY.matcher(subject);
             if (qty.find()) {
@@ -93,6 +106,20 @@ public class InventoryTools implements AgentTools {
                 .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST,"未知工具"));
         if (spec.managerOnly() && !actor.manager()) throw new ResponseStatusException(FORBIDDEN,"仅主管可调查或分析补货");
         var args = call.args();
+        if ("movement".equals(call.name())) {
+            if(!Set.of("movementId","materialId").containsAll(args.keySet())) throw new ResponseStatusException(BAD_REQUEST);
+            long movement=number(args.get("movementId"));
+            if(movement<=0) return missing("请指定唯一流水编号和物资。");
+            var matches=db.query("SELECT material_id FROM stock_movement WHERE id=?",(rs,n)->rs.getLong(1),movement);
+            if(matches.isEmpty()) return missing("未找到流水 #"+movement+"。");
+            long material=matches.getFirst();
+            if(args.containsKey("materialId") && number(args.get("materialId"))!=material)
+                return missing("指定流水与物资不匹配，请核实编号。");
+            var proof=new ArrayList<Map<String,Object>>();
+            var item=db.queryForObject("SELECT id,name,quantity FROM materials WHERE id=?",
+                    (rs,n)->new Item(rs.getLong(1),rs.getString(2),rs.getInt(3)),material);
+            return new Result("物资 #"+material+"。"+investigate(item,proof,movement),proof,Map.of("materialId",material),null);
+        }
         Set<String> allowed = "draft".equals(call.name()) ? Set.of("materialId","quantity","applyReason","urgency") : Set.of("materialId");
         if (args == null || !allowed.containsAll(args.keySet())) throw new ResponseStatusException(BAD_REQUEST,"无效工具参数");
         long id = number(args.get("materialId"));
@@ -108,7 +135,7 @@ public class InventoryTools implements AgentTools {
         String detail = "";
         Map<String,Object> draft = null;
         switch (call.name()) {
-            case "investigate" -> detail = investigate(item,evidence);
+            case "investigate" -> detail = investigate(item,evidence,null);
             case "replenish" -> detail = replenish(item,evidence);
             case "draft" -> {
                 long qty = number(args.get("quantity"));
@@ -128,7 +155,19 @@ public class InventoryTools implements AgentTools {
         return new Result(prefix + detail,evidence,Map.of("materialId",id),draft);
     }
 
-    private String investigate(Item item, List<Map<String,Object>> evidence) {
+    @Override
+    public List<Call> observe(Call call,Result result,Actor actor) {
+        if("replenish".equals(call.name()) && actor.manager() && result.evidence().size()==2) {
+            var material=result.evidence().getFirst();
+            var stats=result.evidence().getLast();
+            if(number(stats.get("thresholdGap"))>0 ||
+                    number(material.get("quantity"))!=number(stats.get("expected")))
+                return List.of(new Call("investigate",result.context()));
+        }
+        return List.of();
+    }
+
+    private String investigate(Item item, List<Map<String,Object>> evidence,Long movement) {
         long id = item.id;
         Long expected = db.queryForObject("SELECT expected FROM stock_reconciliation WHERE id=?", Long.class,id);
         if (expected == null) return "没有对账依据，请核实期初和流水。";
@@ -144,7 +183,7 @@ public class InventoryTools implements AgentTools {
                 LEFT JOIN stock_alert a ON a.movement_id=m.id AND a.material_id=m.material_id
                 LEFT JOIN stock_ins i ON m.source_type='INBOUND' AND i.id=m.source_id AND i.material_id=m.material_id
                 LEFT JOIN stock_outs o ON m.source_type='OUTBOUND' AND o.id=m.source_id AND o.material_id=m.material_id
-                WHERE m.material_id=? ORDER BY m.id DESC LIMIT 5
+                WHERE m.material_id=? AND (? IS NULL OR m.id=?) ORDER BY m.id DESC LIMIT 5
                 """,(rs,n)->{
             Map<String,Object> row = new LinkedHashMap<>();
             row.put("type","movement");
@@ -159,9 +198,10 @@ public class InventoryTools implements AgentTools {
             int column = "INBOUND".equals(rs.getString(2)) ? 9 : 10;
             row.put("sourceMatches",rs.getObject(column)!=null && rs.getInt(column)==(column==9 ? rs.getInt(4) : -rs.getInt(4)));
             return row;
-        },id);
+        },id,movement,movement);
+        if(movement!=null && rows.isEmpty()) return "未找到指定流水。";
         if (rows.isEmpty()) text.append("尚无库存流水，无从确认告警投递情况。");
-        else text.append("最近 ").append(rows.size()).append(" 条流水按编号倒序列出。");
+        else if(movement==null) text.append("最近 ").append(rows.size()).append(" 条流水按编号倒序列出。");
         for (var row : rows) {
             evidence.add(row);
             text.append("流水 #").append(row.get("id")).append(" 对应")
@@ -174,6 +214,7 @@ public class InventoryTools implements AgentTools {
             else text.append("，无告警记录");
             text.append("。");
         }
+        if(movement!=null) return text.toString();
         var missing = db.query("""
                 SELECT 'INBOUND' kind,i.id FROM stock_ins i
                 WHERE i.material_id=? AND i.status IN ('通过','APPROVED')

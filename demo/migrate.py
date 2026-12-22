@@ -13,7 +13,9 @@ def migrate():
     query((ROOT/'V4__events.sql').read_text(encoding='utf8'))
     query((ROOT/'V5__requests.sql').read_text(encoding='utf8'))
     query((ROOT/'V6__agent.sql').read_text(encoding='utf8'))
-    print('V6 ready:', DB)
+    for script in ('V7__flow.sql','V8__harness.sql','V9__studio.sql'):
+        query((ROOT/script).read_text(encoding='utf8'))
+    print('V9 ready:', DB)
 
 if __name__=='__main__':
     migrate()

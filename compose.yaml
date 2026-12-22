@@ -31,8 +31,11 @@ services:
       - ./demo/V4__events.sql:/docker-entrypoint-initdb.d/05-events.sql:ro
       - ./demo/V5__requests.sql:/docker-entrypoint-initdb.d/06-requests.sql:ro
       - ./demo/V6__agent.sql:/docker-entrypoint-initdb.d/07-agent.sql:ro
+      - ./demo/V7__flow.sql:/docker-entrypoint-initdb.d/08-flow.sql:ro
+      - ./demo/V8__harness.sql:/docker-entrypoint-initdb.d/09-harness.sql:ro
+      - ./demo/V9__studio.sql:/docker-entrypoint-initdb.d/10-studio.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM ai_runs LIMIT 1'"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM fm_execution LIMIT 1'"]
       interval: 5s
       retries: 30
   redis:

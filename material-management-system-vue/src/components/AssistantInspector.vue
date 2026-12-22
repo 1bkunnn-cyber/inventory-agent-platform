@@ -63,11 +63,11 @@ watch(()=>props.tab,tab=>{
      <dt>执行方式</dt><dd>{{modes[run.mode]||run.mode||'—'}}</dd>
      <dt>模型</dt><dd>{{run.model||'—'}}</dd>
      <dt>提示词版本</dt><dd>{{run.promptVersion||'未报告'}}</dd>
-     <dt>Token 消耗</dt><dd>{{run.tokens??'未报告'}}</dd>
+     <dt>父轮</dt><dd>{{run.parentRunId||"首轮"}}</dd><dt>Token 消耗</dt><dd>{{run.tokens??'未报告'}}</dd>
      <dt>估算费用</dt><dd>{{run.estimatedUsd==null?'暂无估算':run.estimatedUsd+' USD'}}</dd>
      <dt>执行耗时</dt><dd>{{run.durationMs!=null?run.durationMs+' ms':'—'}}</dd>
     </dl>
-    <p>用量来自运行记录，实际费用以模型服务账单为准。</p>
+    <details v-for="a in run.attempts"><summary>第 {{a.attempt}} 次 · {{a.status}} · {{a.durationMs}} ms</summary><p>{{a.answer}}</p><p v-for="step in a.steps">{{step.name}} · {{step.status}} · {{step.durationMs}} ms</p></details><p>用量来自运行记录，实际费用以模型服务账单为准。</p>
    </template>
   </template>
   <template v-if="tab==='知识库'">
@@ -87,7 +87,7 @@ watch(()=>props.tab,tab=>{
    <template v-if="report?.total">
     <b>{{report.passed}} / {{report.total}} 项通过</b>
     <p>{{timestamp(report.createdAt)}} · {{modes[report.mode]||report.mode}} · {{report.status}}</p>
-    <article v-for="group in report.groups" :key="group.name">
+    <p v-if="report.recallAt5!=null">Recall@5 {{(report.recallAt5*100).toFixed(1)}}% · {{report.retrievalQueries}} 次检索</p><p v-for="(count,mode) in report.modes">{{modes[mode]||mode}} · {{count}} 次</p><article v-for="group in report.groups" :key="group.name">
      {{tools[group.name]||group.name}}　{{group.passed}} / {{group.total}}
      <progress :value="group.passed" :max="group.total||1"/>
     </article>
