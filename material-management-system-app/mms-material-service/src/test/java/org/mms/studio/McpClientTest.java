@@ -15,11 +15,13 @@ import static org.mockito.Mockito.*;
 import static org.springframework.http.HttpStatus.*;
 
 class McpClientTest {
+    final io.micrometer.core.instrument.simple.SimpleMeterRegistry meters =
+        new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
     @Test void rejectsUnknownToolsExtraArgumentsAndDisabledAccess() {
         var user = mock(CurrentUser.class);
         when(user.id()).thenReturn(10L);
         var experts = mock(TeamExperts.class);
-        var client = new McpClient(new ObjectMapper(),new MockEnvironment());
+        var client = new McpClient(new ObjectMapper(),new MockEnvironment(),meters);
         var api = new McpController(user,experts,client,mock(JdbcTemplate.class));
         assertEquals(FORBIDDEN,assertThrows(ResponseStatusException.class,
             () -> api.call(5,Map.of("name","internal_status"))).getStatusCode());
@@ -34,7 +36,7 @@ class McpClientTest {
         var env = new MockEnvironment().withProperty("FLOW_MCP_ROUTES_JSON","""
             [{"service":"tracking","tools":["lookup","eta"],"endpoint":"https://example.org/mcp","token":"secret"}]
             """);
-        var client = new McpClient(new ObjectMapper(),env);
+        var client = new McpClient(new ObjectMapper(),env,meters);
         assertSame(client.service("tracking"),client.forTool("lookup"));
         assertSame(client.forTool("eta"),client.forTool("lookup"));
         assertSame(client.service("warehouse"),client.forTool("stock_lookup"));
@@ -43,7 +45,7 @@ class McpClientTest {
         env.setProperty("FLOW_MCP_ROUTES_JSON","""
             [{"service":"other","tools":["stock_lookup"],"endpoint":"https://example.org/mcp"}]
             """);
-        assertThrows(IllegalArgumentException.class,() -> new McpClient(new ObjectMapper(),env));
+        assertThrows(IllegalArgumentException.class,() -> new McpClient(new ObjectMapper(),env,meters));
     }
 
     @Test void negotiatesSessionAndRejectsChangedReadOnlyHint() throws Exception {
@@ -92,7 +94,7 @@ class McpClientTest {
             var client = new McpClient(json,new MockEnvironment()
                 .withProperty("FLOW_MCP_ENDPOINT",url).withProperty("FLOW_MCP_TOKEN","carrier-key")
                 .withProperty("FLOW_MCP_WAREHOUSE_ENDPOINT",url+"/warehouse")
-                .withProperty("FLOW_MCP_WAREHOUSE_TOKEN","warehouse-key"));
+                .withProperty("FLOW_MCP_WAREHOUSE_TOKEN","warehouse-key"),meters);
             var carrier = client.service("carrier");
             assertEquals(1,((List<?>)client.execute(carrier,null,null).get("tools")).size());
             assertEquals(List.of(Map.of("type","text","text","hello")),client.execute(carrier,McpClient.TOOL,"hello").get("content"));
@@ -100,6 +102,10 @@ class McpClientTest {
                 () -> client.execute(carrier,McpClient.TOOL,"blocked")).getStatusCode());
             assertEquals(1,Collections.frequency(methods,"tools/call"));
             assertEquals(false,client.execute(client.forTool("stock_lookup"),"stock_lookup","x").get("isError"));
+            assertEquals(4,meters.get("flowmind.mcp.request").timers().size());
+            for(String outcome : List.of("error","success"))
+                assertEquals(1,meters.get("flowmind.mcp.request")
+                    .tags("service","carrier","operation","call","outcome",outcome).timer().count());
         } finally {
             server.stop(0);
         }

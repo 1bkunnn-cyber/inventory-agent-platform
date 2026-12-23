@@ -2,6 +2,7 @@ package org.mms.flow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -88,28 +89,97 @@ public class FlowService {
     }
     @Transactional
     public List<Map<String,Object>> tenants(long u) {
-        return db.queryForList("select id,name,role,org,userId from flow_tenant join flow_member on tenantId=id where userId=? order by id",u);
+        return db.queryForList("""
+            select t.id,t.name,m.role,m.org,m.userId,e.revision grantRevision
+            from flow_tenant t join flow_member m on m.tenantId=t.id
+            left join flow_grant_epoch e on e.tenantId=m.tenantId and e.userId=m.userId
+            where m.userId=? order by t.id
+            """,u);
     }
     @Transactional
     public Map<String,Object> tenant(long u,Map<String,Object> b) {
         String name=field(b,"name",100);
         long t=insert("insert into flow_tenant(name,creator) values(?,?)",name,u);
         db.update("insert into flow_member values(?,?,'ADMIN','总部')",t,u);
+        logMember(t,u,u,"CREATE",Map.of(),"ADMIN","总部");
         return Map.of("id",t,"name",name,"role","ADMIN","org","总部","userId",u);
     }
     @Transactional
     public List<Map<String,Object>> members(long u,long t) {
         var a=actor(u,t,false);
-        return db.queryForList("select userId,role,org from flow_member where tenantId=? and (? or org=?) order by userId",t,a.admin(),a.org);
+        return db.queryForList("""
+            select m.userId,m.role,m.org,coalesce(e.revision,0) revision from flow_member m
+            left join flow_grant_epoch e on e.tenantId=m.tenantId and e.userId=m.userId
+            where m.tenantId=? and (? or m.org=?) order by m.userId
+            """,t,a.admin(),a.org);
     }
-    @Transactional
-    public Map<String,Object> member(long u,long t,Map<String,Object> b) {
+    // Serialize membership edits, including two admins attempting to remove each other.
+    private void lockAdmin(long u,long t) {
+        require(actor(u,t,false).admin());
+        one("select id from flow_tenant where id=? for update",t);
         require(actor(u,t,true).admin());
+    }
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> memberHistory(long u,long t,long before) {
+        require(actor(u,t,false).admin());
+        return db.queryForList("""
+            select id,actorId,userId,action,previousRole,previousOrg,newRole,newOrg,createdAt
+            from flow_member_audit where tenantId=? and id<? order by id desc limit 50
+            """,t,before);
+    }
+    private void logMember(long t,long u,long id,String action,Map<String,Object> prior,String role,String org) {
+        db.update("""
+            insert into flow_member_audit(tenantId,actorId,userId,action,previousRole,previousOrg,newRole,newOrg)
+            values(?,?,?,?,?,?,?,?)
+            """,t,u,id,action,prior.get("role"),prior.get("org"),role,org);
+    }
+    private void revokeGrant(long t,long id) {
+        db.update("insert into flow_grant_epoch(tenantId,userId,revision) values(?,?,1) on duplicate key update revision=revision+1",t,id);
+    }
+    private void requireClosedWork(long t,long id) {
+        check(db.queryForList("""
+            select id from flow_doc where tenantId=? and (ownerId=? or assigneeId=?)
+            and status in ('PENDING','APPROVED','ASSIGNED') limit 1
+            """,t,id,id).isEmpty(),"该成员有未结单据或派单，请先结单、取消或改派");
+    }
+    public Map<String,Object> removeMember(long u,long t,long id,Long revision) {
+        return writes.execute(s->{
+            lockAdmin(u,t);
+            check(id!=u,"不能移除自己");
+            // MySQL writers hold FOR SHARE on owners and assignees until commit.
+            var prior=db.queryForList("select role,org from flow_member where tenantId=? and userId=? for update",t,id);
+            if(prior.isEmpty())
+                return Map.of("removed",false);
+            if(revision!=null){
+                Long current=db.queryForObject("select coalesce(max(revision),0) from flow_grant_epoch where tenantId=? and userId=?",Long.class,t,id);
+                check(revision.equals(current),"成员权限已变化，请刷新后重试");
+            }
+            requireClosedWork(t,id);
+            db.update("delete from flow_member where tenantId=? and userId=?",t,id);
+            revokeGrant(t,id);
+            logMember(t,u,id,"REMOVE",prior.get(0),null,null);
+            return Map.of("removed",true);
+        });
+    }
+    public Map<String,Object> member(long u,long t,Map<String,Object> b) {
+        return writes.execute(s->saveMember(u,t,b));
+    }
+    private Map<String,Object> saveMember(long u,long t,Map<String,Object> b) {
+        lockAdmin(u,t);
         long id=number(b,"userId",1,Long.MAX_VALUE);
         require(id!=u);
         one("select id from users where id=?",id);
         String role=field(b,"role",16),org=field(b,"org",100);
         valid(Set.of("ADMIN","MANAGER","MEMBER").contains(role),"未知角色");
+        var prior=db.queryForList("select role,org from flow_member where tenantId=? and userId=? for update",t,id);
+        if(!prior.isEmpty()){
+            boolean moved=!org.equals(prior.get(0).get("org"));
+            if(moved) requireClosedWork(t,id);
+            if(moved || !role.equals(prior.get(0).get("role"))) {
+                revokeGrant(t,id);
+                logMember(t,u,id,"CHANGE",prior.get(0),role,org);
+            }
+        } else logMember(t,u,id,"ADD",Map.of(),role,org);
         db.update("insert into flow_member values(?,?,?,?) on duplicate key update role=?,org=?",t,id,role,org,role,org);
         return Map.of("userId",id,"role",role,"org",org);
     }
@@ -134,20 +204,24 @@ public class FlowService {
         require(actor(u,t,false).admin());
         var row=one("""
             select r.id,r.name,r.total,r.reserved,b.opening,
-              b.opening+coalesce((select sum(delta) from flow_movement where tenantId=r.tenantId and resourceId=r.id),0) expected,
-              coalesce((select sum(quantity) from flow_doc where tenantId=r.tenantId and resourceId=r.id
+              b.opening+coalesce((select sum(delta) from flow_posting where tenantId=r.tenantId and resourceId=r.id),0) expected,
+              coalesce((select sum(d.quantity+coalesce((select sum(p.delta) from flow_posting p
+                where p.tenantId=d.tenantId and p.documentId=d.id),0))
+                from flow_doc d where d.tenantId=r.tenantId and d.resourceId=r.id
                 and type='STOCK' and status in ('PENDING','APPROVED')),0) expectedReserved
             from flow_resource r join flow_balance b on b.tenantId=r.tenantId and b.resourceId=r.id
             where r.tenantId=? and r.id=?
             """,t,resource);
         var entries=db.queryForList("""
-            select documentId,actorId,delta,postedAt from flow_movement
-            where tenantId=? and resourceId=? and documentId<? order by documentId desc limit 50
+            select id,documentId,version,actorId,delta,postedAt from flow_posting
+            where tenantId=? and resourceId=? and id<? order by id desc limit 50
             """,t,resource,before);
         return Map.of("balance",row,"entries",entries);
     }
-    private static final String DOC="select *,case when dueAt<current_timestamp and status in ('PENDING','APPROVED','ASSIGNED') then 1 else 0 end overdue from flow_doc where tenantId=?";
+    private static final String ISSUED="case when d.type='STOCK' then coalesce((select -sum(p.delta) from flow_posting p where p.tenantId=d.tenantId and p.documentId=d.id),0) else 0 end fulfilled";
+    private static final String DOC="select d.*,"+ISSUED+",case when dueAt<current_timestamp and status in ('PENDING','APPROVED','ASSIGNED') then 1 else 0 end overdue from flow_doc d where tenantId=?";
     private static Map<String,Object> format(Map<String,Object> d) {
+        d.put("fulfilled",((Number)d.get("fulfilled")).longValue());
         d.put("overdue",((Number)d.get("overdue")).intValue()!=0);
         for(String k:List.of("startAt","endAt","dueAt","createdAt"))
             if(d.get(k) instanceof java.sql.Timestamp ts) d.put(k,ts.toLocalDateTime());
@@ -159,6 +233,71 @@ public class FlowService {
         return db.queryForList(DOC+" and (? or (org=? and (? or ownerId=? or assigneeId=?))) order by id desc",
             t,a.admin(),a.org,a.manages(),u,u).stream().map(FlowService::format).toList();
     }
+    private static final Map<String,String> SEARCH_LABELS=Map.of(
+        "PENDING","待审批","APPROVED","已批准","ASSIGNED","已派单","COMPLETED","已完成",
+        "REJECTED","已驳回","CANCELLED","已撤销 已取消","TICKET","服务工单","BOOKING","空间预约",
+        "PURCHASE","采购申请","STOCK","物资领用");
+
+    private static String searchDocuments(String q,Map<String,Object> params) {
+        if(q.isEmpty()) return "";
+        params.put("term",q.toLowerCase(Locale.ROOT));
+        var terms=new StringJoiner(" or "," and (",")");
+        for(String column:List.of("title","note","org","status","type"))
+            terms.add("locate(:term,lower(d."+column+"))>0");
+        try {
+            params.put("number",Long.parseLong(q.startsWith("#")?q.substring(1):q));
+            terms.add("d.id=:number");
+        } catch(NumberFormatException ignored) { /* Text search only. */ }
+        var codes=SEARCH_LABELS.entrySet().stream().filter(e->e.getValue().contains(q)).map(Map.Entry::getKey).toList();
+        if(!codes.isEmpty()){
+            params.put("codes",codes);
+            terms.add("d.status in (:codes) or d.type in (:codes)");
+        }
+        return terms.toString();
+    }
+
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String,Object> documentPage(long u,long t,String queue,String q,Long before,int limit) {
+        valid(limit>=1 && limit<=100 && (before==null || before>0),"分页参数错误");
+        valid(q.length()<=160,"搜索词最多 160 字符");
+        var a=actor(u,t,false);
+        var filters=Map.of(
+            "all","1=1",
+            "mine","d.ownerId=:uid",
+            "review",a.manages()?"d.status='PENDING' and d.ownerId<>:uid and (d.type not in ('STOCK','BOOKING') or d.dueAt is null or d.dueAt>:asOf)":"1=0",
+            "work",a.manages()?"d.status in ('APPROVED','ASSIGNED') and (d.type<>'STOCK' or d.dueAt is null or d.dueAt>:asOf)"
+                :"d.status='ASSIGNED' and d.assigneeId=:uid",
+            "done","d.status='COMPLETED'");
+        valid(filters.containsKey(queue),"未知单据队列");
+        var params=new HashMap<String,Object>();
+        params.put("tenant",t);
+        params.put("uid",u);
+        params.put("org",a.org);
+        params.put("asOf",db.queryForObject("select current_timestamp",LocalDateTime.class));
+        String scope=" from flow_doc d where d.tenantId=:tenant"
+            +(a.admin()?"":" and d.org=:org")
+            +(a.manages()?"":" and (d.ownerId=:uid or d.assigneeId=:uid)")
+            +searchDocuments(q.strip(),params);
+        var jdbc=new NamedParameterJdbcTemplate(db);
+        // Count the entire visible result without reading postings or applying the page cursor.
+        var totals=new StringJoiner("","select count(*) n_all",scope);
+        for(String key:List.of("mine","review","work","done"))
+            totals.add(",count(case when "+filters.get(key)+" then 1 end) n_"+key);
+        var row=jdbc.queryForMap(totals.toString(),params);
+        var counts=new HashMap<String,Long>();
+        filters.keySet().forEach(k->counts.put(k,((Number)row.get("n_"+k)).longValue()));
+        params.put("before",before);
+        params.put("size",limit+1);
+        var items=jdbc.queryForList("select d.*,"+ISSUED+
+            ",case when d.dueAt<=:asOf and d.status in ('PENDING','APPROVED','ASSIGNED') then 1 else 0 end overdue"
+            +scope+" and ("+filters.get(queue)+")"+(before==null?"":" and d.id<:before")
+            +" order by d.id desc limit :size",params);
+        var result=new HashMap<String,Object>();
+        result.put("counts",counts);
+        result.put("nextBefore",items.size()>limit?items.get(limit-1).get("id"):null);
+        result.put("items",items.stream().limit(limit).map(FlowService::format).toList());
+        return result;
+    }
     private Map<String,Object> doc(Actor a,long id) {
         var d=one(DOC+" and id=?",a.tenant,id);
         require(a.admin() || a.org.equals(d.get("org")) && (a.manages() || Objects.equals(a.id,d.get("ownerId")) || Objects.equals(a.id,d.get("assigneeId"))));
@@ -167,7 +306,12 @@ public class FlowService {
     @Transactional
     public List<Map<String,Object>> audit(long u,long t,long id) {
         doc(actor(u,t,false),id);
-        return db.queryForList("select actorId,action,note,createdAt,version from flow_audit where tenantId=? and documentId=? order by version",t,id);
+        return db.queryForList("""
+            select a.actorId,a.action,a.note,a.createdAt,a.version,p.delta
+            from flow_audit a left join flow_posting p
+              on p.tenantId=a.tenantId and p.documentId=a.documentId and p.version=a.version
+            where a.tenantId=? and a.documentId=? order by a.version
+            """,t,id);
     }
     public Map<String,Object> create(long u,long t,Map<String,Object> b) {
         return command(u,t,null,b);
@@ -250,7 +394,9 @@ public class FlowService {
         var d=doc(a,id);
         long version=number(b,"version",1,Integer.MAX_VALUE);
         check(version==((Number)d.get("version")).longValue(),"单据版本已变更");
-        Object assignee=d.get("assigneeId"),resource=d.get("resourceId"),qty=d.get("quantity");
+        Object assignee=d.get("assigneeId"),resource=d.get("resourceId");
+        long remaining=remaining(d);
+        long batch=remaining;
         String type=(String)d.get("type"),status=(String)d.get("status");
         boolean ticket=type.equals("TICKET"),pending=status.equals("PENDING"),approved=status.equals("APPROVED");
         if((type.equals("STOCK") || type.equals("BOOKING") && pending)
@@ -277,22 +423,41 @@ public class FlowService {
             case "COMPLETE" -> {
                 require(a.manages() || ticket && Objects.equals(assignee,a.id));
                 check(ticket?status.equals("ASSIGNED"):approved,"单据未就绪");
+                if(type.equals("STOCK")){
+                    if(b.containsKey("quantity")) batch=number(b,"quantity",1,1000000000);
+                    check(batch<=remaining,"出库量超过未发数量");
+                    if(batch<remaining) yield "APPROVED";
+                }
                 yield "COMPLETED";
             }
             default -> throw new ResponseStatusException(BAD_REQUEST,"未知操作");
         };
         boolean done=next.equals("COMPLETED");
-        if(done && (type.equals("STOCK") || type.equals("PURCHASE"))){
-            long delta=((Number)qty).longValue()*(type.equals("STOCK")?-1:1);
-            db.update("insert into flow_movement(tenantId,resourceId,documentId,actorId,delta) values(?,?,?,?,?)",
-                a.tenant,resource,id,a.id,delta);
+        boolean issue=type.equals("STOCK") && action.equals("COMPLETE");
+        if(type.equals("STOCK") && (issue || next.equals("CANCELLED") || next.equals("REJECTED")))
+            release(a.tenant,resource,issue?batch:remaining,issue?batch:0);
+        if(issue || (done && type.equals("PURCHASE"))){
+            db.update("insert into flow_posting(tenantId,resourceId,documentId,actorId,delta,version) values(?,?,?,?,?,?)",
+                a.tenant,resource,id,a.id,issue?-batch:remaining,version+1);
         }
-        if(type.equals("STOCK") && (done || next.equals("CANCELLED") || next.equals("REJECTED")))
-            check(db.update("update flow_resource set reserved=reserved-?,total=total-? where tenantId=? and id=? and reserved>=?",qty,done?qty:0,a.tenant,resource,qty)==1,"预占异常");
         if(type.equals("PURCHASE") && done)
-            check(db.update("update flow_resource set total=total+? where tenantId=? and id=?",qty,a.tenant,resource)==1,"入库失败");
+            check(db.update("update flow_resource set total=total+? where tenantId=? and id=?",remaining,a.tenant,resource)==1,"入库失败");
         check(db.update("update flow_doc set status=?,assigneeId=?,dueAt=case when type='BOOKING' then null else dueAt end,version=version+1 where tenantId=? and id=? and version=?",next,assignee,a.tenant,id,version)==1,"并发变更");
     }
+    private static long remaining(Map<String,Object> doc){
+        long quantity=((Number)doc.get("quantity")).longValue();
+        long issued=((Number)doc.get("fulfilled")).longValue();
+        check(issued>=0 && issued<=quantity,"累计出库异常");
+        return quantity-issued;
+    }
+
+    private void release(Object tenant,Object resource,long released,long issued){
+        check(db.update("""
+            update flow_resource set reserved=reserved-?,total=total-?
+            where tenantId=? and id=? and reserved>=? and total>=?
+            """,released,issued,tenant,resource,released,issued)==1,"预占异常");
+    }
+
     private static final String DUE="""
         d.dueAt<=current_timestamp and (
           (d.type='STOCK' and d.status in ('PENDING','APPROVED'))
@@ -316,10 +481,13 @@ public class FlowService {
         var rows=db.queryForList("select d.* from flow_doc d where d.id=? and "+DUE+" for update skip locked",id);
         if(rows.isEmpty()) return;
         var d=rows.get(0);
-        Object t=d.get("tenantId"),qty=d.get("quantity");
+        Object t=d.get("tenantId");
         boolean ticket="TICKET".equals(d.get("type"));
-        if("STOCK".equals(d.get("type")))
-            check(db.update("update flow_resource set reserved=reserved-? where tenantId=? and id=? and reserved>=?",qty,t,d.get("resourceId"),qty)==1,"预占异常");
+        if("STOCK".equals(d.get("type"))){
+            // Read postings only after acquiring the same document lock used by COMPLETE.
+            var locked=one(DOC+" and id=?",t,id);
+            release(t,d.get("resourceId"),remaining(locked),0);
+        }
         int version=((Number)d.get("version")).intValue()+1;
         db.update("update flow_doc set status=?,version=? where tenantId=? and id=?",ticket?d.get("status"):"CANCELLED",version,t,id);
         String action=ticket?"SLA_OVERDUE":"EXPIRE";
@@ -328,10 +496,19 @@ public class FlowService {
         db.update("insert into flow_event(id,tenantId,documentId) values(?,?,?)",event,t,id);
     }
 
-    @Transactional
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public List<Map<String,Object>> events(long u,long t) {
         require(actor(u,t,false).admin());
-        return db.queryForList("select e.*,a.action from flow_event e join flow_audit a on a.id=e.id where e.tenantId=? order by e.id desc limit 500",t);
+        String sql="""
+            select e.*,a.action from flow_event e left join flow_audit a
+            on a.id=e.id and a.tenantId=e.tenantId and a.documentId=e.documentId
+            where e.tenantId=? and
+            """;
+        // Keep both reads index-ordered instead of sorting every event in a tenant.
+        var result=new ArrayList<>(db.queryForList(sql+" e.status='FAILED' order by e.id desc limit 500",t));
+        if(result.size()<500)
+            result.addAll(db.queryForList(sql+" e.status<>'FAILED' order by e.id desc limit ?",t,500-result.size()));
+        return result;
     }
     @Transactional
     public Map<String,Object> retry(long u,long t,long id) {

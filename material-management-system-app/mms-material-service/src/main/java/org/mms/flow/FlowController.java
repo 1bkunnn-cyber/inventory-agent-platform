@@ -40,6 +40,17 @@ public class FlowController {
     public Object member(@PathVariable("t") long t, @RequestBody Map<String,Object> body){
         return service.member(user.id(),t,body);
     }
+    @GetMapping("/{t}/members/history")
+    public Object memberHistory(@PathVariable("t") long t,
+            @RequestParam(value="before",defaultValue="9223372036854775807") long before){
+        return service.memberHistory(user.id(),t,before);
+    }
+    @DeleteMapping("/{t}/members/{id}")
+    public Object removeMember(@PathVariable("t") long t,@PathVariable("id") long id,
+            @RequestParam(value="revision",required=false) Long revision){
+        if(revision==null || revision<0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请刷新后提交成员版本");
+        return service.removeMember(user.id(),t,id,revision);
+    }
     @GetMapping("/{t}/resources")
     public Object resources(@PathVariable("t") long t){
         return service.resources(user.id(),t);
@@ -56,6 +67,14 @@ public class FlowController {
     @GetMapping("/{t}/documents")
     public Object documents(@PathVariable("t") long t){
         return service.documents(user.id(),t);
+    }
+    @GetMapping("/{t}/documents/page")
+    public Object documentPage(@PathVariable("t") long t,
+            @RequestParam(value="queue",defaultValue="all") String queue,
+            @RequestParam(value="q",defaultValue="") String q,
+            @RequestParam(value="before",required=false) Long before,
+            @RequestParam(value="limit",defaultValue="20") int limit){
+        return service.documentPage(user.id(),t,queue,q,before,limit);
     }
     @PostMapping("/{t}/documents")
     public Object create(@PathVariable("t") long t, @RequestBody Map<String,Object> body){

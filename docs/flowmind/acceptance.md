@@ -12,7 +12,7 @@ python demo/fetch-embedding.py
 Invoke-RestMethod http://127.0.0.1:18765/health
 ```
 
-确认 encoder 为 bge-small-zh。无模型可省略 -LocalModel，使用本地规则和哈希向量。启动脚本检查知识服务就绪。Compose 默认使用 pgvector 保存手册哈希向量，租户稿件在 MySQL 中按版本保存，按版本增量同步至租户索引。新建 Compose 数据卷自动加载 V7 至 V12。已存在的演示卷应先备份，在同一业务库按顺序应用 demo/V7__flow.sql、V8__harness.sql、V9__studio.sql、V10__workers.sql、V11__ledger.sql 和 V12__planning.sql。不要在业务数据库使用演示种子。
+确认 encoder 为 bge-small-zh。无模型可省略 -LocalModel，使用本地规则和哈希向量。启动脚本检查知识服务就绪。Compose 默认使用 pgvector 保存手册哈希向量，租户稿件在 MySQL 中按版本保存，按版本增量同步至租户索引。新建演示卷自动加载至 V18，当前升级流程见[分批履约说明](../flow-v18.md)。以下为历史 V12 环境操作。已存在的演示卷应先备份，在同一业务库按顺序应用 demo/V7__flow.sql、V8__harness.sql、V9__studio.sql、V10__workers.sql、V11__ledger.sql 和 V12__planning.sql。不要在业务数据库使用演示种子。
 
 ## 五分钟演示
 

@@ -12,9 +12,6 @@ CREATE TABLE IF NOT EXISTS flow_audit(
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS flow_event(id BIGINT PRIMARY KEY,tenantId BIGINT NOT NULL,documentId BIGINT NOT NULL,status VARCHAR(16) DEFAULT 'PENDING',attempts INT DEFAULT 0,nextAt DATETIME DEFAULT CURRENT_TIMESTAMP,INDEX(status,nextAt),INDEX(tenantId,id)) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS flow_inbox(eventId BIGINT NOT NULL,userId BIGINT NOT NULL,tenantId BIGINT NOT NULL,createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(eventId,userId),INDEX(tenantId,userId)) ENGINE=InnoDB;
-INSERT IGNORE INTO flow_tenant VALUES(1,'示范中心',1);
-INSERT IGNORE INTO flow_member SELECT 1,id,IF(username='manager','ADMIN','MEMBER'),'总部' FROM users WHERE (id=1 AND username='manager') OR (id=2 AND username='staff');
-INSERT IGNORE INTO flow_resource(id,tenantId,name,kind,total) VALUES(1,1,'办公耗材','STOCK',100),(2,1,'会议室 A','ROOM',1);
 CREATE TABLE IF NOT EXISTS flow_command(
  tenantId BIGINT NOT NULL, actorId BIGINT NOT NULL, requestId VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,
  PRIMARY KEY(tenantId,actorId,requestId)

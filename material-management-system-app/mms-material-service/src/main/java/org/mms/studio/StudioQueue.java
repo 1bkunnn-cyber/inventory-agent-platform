@@ -9,7 +9,12 @@ import java.util.*;
 @lombok.RequiredArgsConstructor
 public class StudioQueue {
     private final JdbcTemplate db;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
     private final String owner=UUID.randomUUID().toString();
+
+    private void fenced(){
+        meters.counter("flowmind.worker.fenced","queue","studio").increment();
+    }
 
     record Job(String id,long tenant,long actor,String payload,String input,String checkpoint,long epoch,String worker){}
 
@@ -56,7 +61,7 @@ public class StudioQueue {
             case PROGRESS -> "UPDATE fm_worker_job SET ready_at=CURRENT_TIMESTAMP(6)+INTERVAL 45 SECOND";
         };
         if(db.update(command+" WHERE uid=? AND owner_id=? AND epoch=? AND ready_at>CURRENT_TIMESTAMP(6)",
-                job.id(),owner,job.epoch())!=1)return false;
+                job.id(),owner,job.epoch())!=1){fenced();return false;}
         if(outcome==Outcome.PROGRESS)
             db.update("UPDATE fm_worker_job SET checkpoint_json=? WHERE uid=?",checkpoint,job.id());
         db.update("UPDATE fm_execution SET payload=? WHERE uid=?",payload,job.id());
@@ -71,7 +76,7 @@ public class StudioQueue {
         String command=delay==0 ? "DELETE FROM fm_worker_job" :
             "UPDATE fm_worker_job SET owner_id=NULL,ready_at=CURRENT_TIMESTAMP(6)+INTERVAL "+delay+" SECOND";
         if(db.update(command+" WHERE uid=? AND owner_id=? AND epoch=? AND ready_at>CURRENT_TIMESTAMP(6)",
-                job.id(),owner,job.epoch())!=1)return;
+                job.id(),owner,job.epoch())!=1){fenced();return;}
         db.update("""
             UPDATE fm_execution SET payload=JSON_SET(payload,'$.status',?,'$.attempt',?,'$.maxAttempts',?,
               '$.lastFailure',JSON_OBJECT('code',?,'message',?,'attempt',?,'retryDelaySeconds',?))

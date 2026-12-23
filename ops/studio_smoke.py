@@ -48,7 +48,7 @@ with ThreadPoolExecutor(6) as pool:
     ids=list(pool.map(lambda _:call(url,{},s)['orderId'],range(6)))
 assert len(set(ids))==1 and len(call(tid+'/documents',who=s))==1
 buy=call(api+'runs',dict(workflowId='purchase',resourceId=resource,quantity=7,message='采购办公终端',requestKey=key()),s)
-assert any('净缺口 3' in step['result'] for step in buy['steps'])
+assert any('即时缺口 3' in step['result'] for step in buy['steps'])
 assert call(api+'runs/'+buy['id']+'/cancel',{},s)['status']=='CANCELLED'
 assert call(api+'runs',dict(workflowId='analysis',message='运营分析',requestKey=key()))['status']=='COMPLETED'
 auto=call(api+'runs',dict(workflowId='support',message='电脑故障，创建维修工单',requestKey=key()),s)

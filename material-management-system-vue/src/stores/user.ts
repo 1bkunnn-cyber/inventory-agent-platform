@@ -17,7 +17,7 @@ export const userFields: UserField[] = [
   { key: 'username', label: '用户名', type: 'text', required: true, placeholder: '请输入用户名' },
   { key: 'password', label: '密码', type: 'password', required: true, minLength: 6, placeholder: '请输入密码' },
   { key: 'position', label: '岗位', type: 'text', required: true, placeholder: '请输入岗位名称' },
-  { key: 'role', label: '角色', type: 'select', required: true, placeholder: '请选择角色' },
+  { key: 'inviteCode', label: '邀请码', type: 'password', placeholder: '试用邀请码（演示环境留空）' },
 ];
 
 export interface User {
@@ -77,13 +77,9 @@ export const useUserStore = defineStore('user', {
     },
 
     async register(userData: { [key: string]: any }) {
-      try {
-        const response = await axios.post('/users/register', userData);
-        this.setUser(response.data.data);
-        return response.data;
-      } catch (error) {
-        throw error;
-      }
+      const { data } = await axios.post('/users/register', userData);
+      if (data.code !== 200 || !data.data?.id) throw new Error('注册未完成');
+      return data;
     },
 
     async fetchUserInfo(userId: number) {

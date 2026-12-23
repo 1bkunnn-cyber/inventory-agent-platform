@@ -28,6 +28,7 @@ if($IndependentReviewer){$needed+=18777}
 foreach($port in $needed){
     if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw "Port $port occupied. Stop the previous demo first."}
 }
+$env:FLOW_DEMO_REGISTRATION="true"
 $env:MMS_VERIFY=if($Verify){"1"}else{"0"}
 $database=if($Verify){"mms_portfolio_v2"}else{"mms_showcase_v2"}
 python "$PSScriptRoot/db.py"

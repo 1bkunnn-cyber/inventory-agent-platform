@@ -12,12 +12,31 @@ final class TeamQueue {
     private final JdbcTemplate db;
     private final MeterRegistry meters;
     private final int limit;
+    private volatile long overdueSeconds;
+    private volatile long sampledAt;
 
     TeamQueue(JdbcTemplate db, MeterRegistry meters, @Value("${studio.team.queue-limit:64}") int limit){
         if(limit<1)throw new IllegalArgumentException("studio.team.queue-limit must be positive");
         this.db=db;
         this.meters=meters;
         this.limit=limit;
+        meters.counter("flowmind.team.rejected");
+        meters.gauge("flowmind.team.overdue.seconds",this,q -> q.overdueSeconds);
+        meters.gauge("flowmind.team.sample.timestamp.seconds",this,q -> q.sampledAt);
+    }
+
+    // Read shared state off the scrape path. Keep the last successful timestamp on SQL errors.
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=15000)
+    void sample(){
+        overdueSeconds=db.queryForObject("""
+            SELECT COALESCE(GREATEST(0,TIMESTAMPDIFF(SECOND,MIN(deadline),NOW(6))),0)
+            FROM fm_team WHERE status='RUNNING'
+            """,Long.class);
+        sampledAt=java.time.Instant.now().getEpochSecond();
+    }
+
+    void fenced(){
+        meters.counter("flowmind.worker.fenced","queue","team").increment();
     }
 
     private long running(long tenant){

@@ -74,9 +74,12 @@ public class StudioController {
             SELECT uid,MAX(revision) FROM fm_definition
             WHERE tenant_id=? AND category='kb' GROUP BY uid ORDER BY uid
             """,(r,i)->r.getString(1)+"@"+r.getInt(2),tenant);
+        // Keep pre-V19 evidence valid only for memberships that have never changed.
+        Object grant=member.get("grantRevision");
+        Object visibility=grant==null?revisions:List.of(grant,revisions);
         try{
             return access+":"+HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(encode(revisions).getBytes(StandardCharsets.UTF_8)));
+                .digest(encode(visibility).getBytes(StandardCharsets.UTF_8)));
         }catch(java.security.NoSuchAlgorithmException ex){throw new IllegalStateException(ex);}
     }
     private String encode(Object data){
@@ -250,8 +253,9 @@ public class StudioController {
         }
         result.put("maxAttempts",StudioQueue.MAX_ATTEMPTS);
         result.put("status","RUNNING");
-        if(!queue.save(job,encode(result),job.checkpoint(),StudioQueue.Outcome.PROGRESS))return;
         try{
+            if(!scope(job.tenant(),job.actor()).equals(result.get("scope")))throw new ResponseStatusException(FORBIDDEN);
+            if(!queue.save(job,encode(result),job.checkpoint(),StudioQueue.Outcome.PROGRESS))return;
             var input=decode(job.input());
             var state=json.convertValue(decode(job.checkpoint()),Investigation.class);
             execute(job.tenant(),job.actor(),json.convertValue(input.get("body"),new TypeReference<>(){}),
@@ -335,7 +339,10 @@ public class StudioController {
                 case "investigate" -> {
                     try{
                         var report=new PlanningLoop(models,actor).run(message,4,
-                            tool->specialists.observe(tool,actor,t,message));
+                            tool->{
+                                if(!scope(t,actor).equals(run.get("scope")))throw new ResponseStatusException(FORBIDDEN);
+                                return specialists.observe(tool,actor,t,message);
+                            });
                         result.put("investigation",report);
                         result.put("reviewRequired",!"approved".equals(report.status()));
                         result.put("tokens",report.tokens());
@@ -378,6 +385,7 @@ public class StudioController {
                             throw new ResponseStatusException(SERVICE_UNAVAILABLE);
                         }
                         result.put("mode",select.mode());
+                        result.put("modelChoice",select.choice());
                         result.put("model",select.model());
                         result.put("tokens",select.tokens());
                         state.kind=switch(select.choice()){
@@ -390,6 +398,10 @@ public class StudioController {
                     answer=state.summary(body);
                 }
                 case "draft" -> {
+                    if(analysisOnly(message)){
+                        answer="仅分析需求，已批在途需单独核实。请明确实际数量后另行提交申请。";
+                        break;
+                    }
                     String kind=Objects.toString(body.get("kind"),"purchase".equals(workflow)?"PURCHASE":state.kind);
                     require(Set.of("STOCK","BOOKING","PURCHASE","TICKET").contains(kind),"单据类型不支持");
                     var draft=new LinkedHashMap<String,Object>();
@@ -419,6 +431,12 @@ public class StudioController {
     private static long free(Map<String,Object> r){
         return ((Number)r.get("total")).longValue()-((Number)r.get("reserved")).longValue();
     }
+    static boolean analysisOnly(String message){
+        String compact=message.replaceAll("[\\s　]+","");
+        return List.of("净采购","净缺口","在途","采购建议","补货建议","评估采购","测算采购")
+            .stream().anyMatch(compact::contains);
+    }
+
     private static long quantity(Map<String,Object> body){
         Object qty=body.getOrDefault("quantity",1);
         require(qty!=null && qty.toString().matches("[1-9][0-9]{0,8}"),"请填写正整数数量");
@@ -440,7 +458,7 @@ public class StudioController {
                 long pending=orders.stream().filter(d->"PURCHASE".equals(d.get("type")) &&
                     Objects.equals(d.get("resourceId"),resources.getFirst().get("id")) &&
                     Set.of("PENDING","APPROVED").contains(d.get("status"))).count();
-                return "需求 "+quantity(body)+"，可用 "+available+"，净缺口 "+Math.max(0,quantity(body)-available)+
+                return "需求 "+quantity(body)+"，可用 "+available+"，即时缺口 "+Math.max(0,quantity(body)-available)+
                     "。可见待履约采购 "+pending+" 笔，未到货不计入可用量。请核实预算与在途采购。";
             }
             return "当前可见资源 "+resources.size()+" 项，单据 "+orders.size()+" 笔。请核对资源与时段，确认前不占用。";
@@ -464,6 +482,7 @@ public class StudioController {
         }else if(!"WAITING_CONFIRMATION".equals(run.get("status")))throw new ResponseStatusException(CONFLICT);
         if(next.equals("CONFIRMED")){
             Map<String,Object> draft=json.convertValue(run.get("draft"),new TypeReference<>(){});
+            require(!analysisOnly(Objects.toString(run.get("message"),"")),"分析请求不能确认，请明确数量后重新申请");
             var order=flow.create(actor,t,draft);
             run.put("orderId",order.get("id"));
         }

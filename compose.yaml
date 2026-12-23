@@ -32,6 +32,7 @@ services:
       - ./demo/V5__requests.sql:/docker-entrypoint-initdb.d/06-requests.sql:ro
       - ./demo/V6__agent.sql:/docker-entrypoint-initdb.d/07-agent.sql:ro
       - ./demo/V7__flow.sql:/docker-entrypoint-initdb.d/08-flow.sql:ro
+      - ./demo/flow_seed.sql:/docker-entrypoint-initdb.d/08-z-flow-seed.sql:ro
       - ./demo/V8__harness.sql:/docker-entrypoint-initdb.d/09-harness.sql:ro
       - ./demo/V9__studio.sql:/docker-entrypoint-initdb.d/10-studio.sql:ro
       - ./demo/V10__workers.sql:/docker-entrypoint-initdb.d/11-workers.sql:ro
@@ -42,8 +43,11 @@ services:
       - ./demo/V15__fair.sql:/docker-entrypoint-initdb.d/16-fair.sql:ro
       - ./demo/V16__mcp.sql:/docker-entrypoint-initdb.d/17-mcp.sql:ro
       - ./demo/V17__routes.sql:/docker-entrypoint-initdb.d/18-routes.sql:ro
+      - ./demo/V18__fulfillment.sql:/docker-entrypoint-initdb.d/19-fulfillment.sql:ro
+      - ./demo/V19__access.sql:/docker-entrypoint-initdb.d/20-access.sql:ro
+      - ./demo/V20__paging.sql:/docker-entrypoint-initdb.d/21-paging.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM fm_mcp_route_audit LIMIT 1'"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM fm_mcp_route_audit LIMIT 1; SELECT version FROM flow_posting LIMIT 1; SELECT revision FROM flow_grant_epoch LIMIT 1; SELECT id FROM flow_member_audit LIMIT 1; SELECT 1 FROM flow_registration_invite LIMIT 1; SELECT id FROM flow_event FORCE INDEX (ix_event_failed_page) LIMIT 1'"]
       interval: 5s
       retries: 30
   redis:
@@ -62,6 +66,7 @@ services:
     environment:
       <<: *app
       SERVER_PORT: "18081"
+      FLOW_DEMO_REGISTRATION: "true"
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }

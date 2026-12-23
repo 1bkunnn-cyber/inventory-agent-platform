@@ -1,0 +1,115 @@
+rule_files: [rules.yml]
+evaluation_interval: 10s
+tests:
+  - interval: 10s
+    input_series:
+      - series: 'flowmind_team_sample_timestamp_seconds{job="mms",instance="a"}'
+        values: '0+10x12'
+      - series: 'flowmind_team_overdue_seconds{job="mms",instance="a"}'
+        values: '0+10x10 0 0'
+      - series: 'flowmind_team_sample_timestamp_seconds{job="mms",instance="b"}'
+        values: '0+0x12'
+      - series: 'flowmind_team_overdue_seconds{job="mms",instance="b"}'
+        values: '75+0x12'
+      - series: 'flowmind_team_rejected_total{job="mms"}'
+        values: '0+1x12'
+      - series: 'flowmind_mcp_request_seconds_count{job="mms",service="carrier",operation="call",outcome="timeout"}'
+        values: '0+1x12'
+      - series: 'flowmind_mcp_request_seconds_count{job="mms",service="warehouse",operation="call",outcome="success"}'
+        values: '0+10x12'
+    alert_rule_test:
+      - eval_time: 100s
+        alertname: TeamSampleStale
+        exp_alerts:
+          - exp_labels: {job: mms, instance: b}
+            exp_annotations: {summary: "Team sampling stalled on b"}
+      - eval_time: 100s
+        alertname: TeamDeadlineOverdue
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations: {summary: "Running teams remain past deadline"}
+      - eval_time: 120s
+        alertname: TeamDeadlineOverdue
+        exp_alerts: []
+      - eval_time: 120s
+        alertname: TeamAdmissionPressure
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations: {summary: "Repeated team admission rejections"}
+      - eval_time: 120s
+        alertname: McpRequestFailures
+        exp_alerts:
+          - exp_labels: {service: carrier, operation: call}
+            exp_annotations: {summary: "carrier MCP call repeatedly failed"}
+  - interval: 10s
+    input_series:
+      - series: 'flowmind_delivery_sample_timestamp_seconds{job="mms",instance="a"}'
+        values: '0+10x12'
+      - series: 'flowmind_delivery_failed{job="mms",instance="a"}'
+        values: '0+0x5 1+0x4 0 0'
+      - series: 'flowmind_delivery_overdue{job="mms",instance="a"}'
+        values: '0+0x5 2+0x4 0 0'
+      - series: 'flowmind_delivery_sample_timestamp_seconds{job="mms",instance="b"}'
+        values: '0+0x12'
+      - series: 'flowmind_delivery_failed{job="mms",instance="b"}'
+        values: '0+0x6 9+0x5'
+      - series: 'flowmind_delivery_overdue{job="mms",instance="b"}'
+        values: '0+0x6 9+0x5'
+    alert_rule_test:
+      - eval_time: 80s
+        alertname: FlowDeliveryFailed
+        exp_alerts: []
+      - eval_time: 80s
+        alertname: FlowDeliveryOverdue
+        exp_alerts: []
+      - eval_time: 100s
+        alertname: FlowDeliverySampleStale
+        exp_alerts:
+          - exp_labels: {job: mms, instance: b}
+            exp_annotations: {summary: "Flow delivery sampling stalled on b"}
+      - eval_time: 100s
+        alertname: FlowDeliveryFailed
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations: {summary: "Flow inbox events exhausted their retries"}
+      - eval_time: 100s
+        alertname: FlowDeliveryOverdue
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations: {summary: "Flow inbox events are over 60 seconds past their next delivery time"}
+      - eval_time: 120s
+        alertname: FlowDeliveryFailed
+        exp_alerts: []
+      - eval_time: 120s
+        alertname: FlowDeliveryOverdue
+        exp_alerts: []
+
+  - interval: 10s
+    input_series:
+      - series: 'flowmind_worker_errors_total{job="mms",queue="team",stage="heartbeat"}'
+        values: '0+1x12'
+      - series: 'flowmind_worker_fenced_total{job="mms",queue="studio"}'
+        values: '0+1x12'
+      - series: 'flowmind_delivery_attempts_total{job="mms",result="error"}'
+        values: '0+1x12'
+      - series: 'flowmind_delivery_attempts_total{job="mms",result="sent"}'
+        values: '0+10x12'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: FlowDeliveryTransactionErrors
+        exp_alerts: []
+      - eval_time: 120s
+        alertname: FlowWorkerErrors
+        exp_alerts:
+          - exp_labels: {queue: team, stage: heartbeat}
+            exp_annotations: {summary: "team worker repeatedly failed during heartbeat"}
+      - eval_time: 120s
+        alertname: FlowLeaseContention
+        exp_alerts:
+          - exp_labels: {queue: studio}
+            exp_annotations: {summary: "studio rejected repeated stale writes"}
+      - eval_time: 120s
+        alertname: FlowDeliveryTransactionErrors
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations: {summary: "Flow delivery could not commit multiple polling transactions"}

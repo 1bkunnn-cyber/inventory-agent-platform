@@ -125,13 +125,18 @@ public class TeamExperts {
         var ids = new ArrayList<Long>();
         for (var doc : flow.documents(actor,t)) {
             if (!(consume?"STOCK":"PURCHASE").equals(doc.get("type")) || n(doc,"resourceId")!=id) continue;
-            if ((consume?"COMPLETED":"APPROVED").equals(doc.get("status"))) count=Math.addExact(count,n(doc,"quantity"));
-            else if (!consume && "PENDING".equals(doc.get("status"))) pending=Math.addExact(pending,n(doc,"quantity"));
+            if (consume) {
+                // Posted issues survive cancellation of the unissued remainder.
+                long issued=n(doc,"fulfilled");
+                if (issued==0) continue;
+                count=Math.addExact(count,issued);
+            } else if ("APPROVED".equals(doc.get("status"))) count=Math.addExact(count,n(doc,"quantity"));
+            else if ("PENDING".equals(doc.get("status"))) pending=Math.addExact(pending,n(doc,"quantity"));
             else continue;
             if (ids.size()<20) ids.add(n(doc,"id"));
         }
         return Map.of("documentIds",ids,"fullScope",full,consume?"consumed":"inbound",count,"pending",pending,
-            "summary",(full?"租户":"可见范围")+(consume?"累计完成领用 "+count:"已批在途 "+count+"，待审批 "+pending));
+            "summary",(full?"租户":"可见范围")+(consume?"累计实际发放 "+count:"已批在途 "+count+"，待审批 "+pending));
     }
 
     private Map<String,Object> policy(long t,boolean full,boolean retry) {

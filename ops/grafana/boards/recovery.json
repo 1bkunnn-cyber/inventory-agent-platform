@@ -1,0 +1,181 @@
+{
+  "uid": "flow-recovery",
+  "title": "FlowMind · 队列与恢复",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "单据分页平均响应时间",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_server_requests_seconds_sum{job=\"mms\",uri=\"/api/flow/{t}/documents/page\"}[5m])) / sum(rate(http_server_requests_seconds_count{job=\"mms\",uri=\"/api/flow/{t}/documents/page\"}[5m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "投递结果 · 每分钟",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(result)(rate(flowmind_delivery_attempts_total{job=\"mms\"}[5m])) * 60"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "过期写入拦截 · 5 分钟",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(queue)(increase(flowmind_worker_fenced_total{job=\"mms\"}[5m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "执行器异常 · 5 分钟",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(queue,stage)(increase(flowmind_worker_errors_total{job=\"mms\"}[5m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "耗尽重试的事件",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(flowmind_delivery_failed{job=\"mms\"} and (time()-flowmind_delivery_sample_timestamp_seconds{job=\"mms\"}<=60))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "超期超过 60 秒的事件",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mms-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(flowmind_delivery_overdue{job=\"mms\"} and (time()-flowmind_delivery_sample_timestamp_seconds{job=\"mms\"}<=60))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

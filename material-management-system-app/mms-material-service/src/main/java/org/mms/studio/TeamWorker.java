@@ -16,6 +16,13 @@ public class TeamWorker {
     private final Semaphore slots=new Semaphore(4);
     private final Semaphore cursor=new Semaphore(1,true);
 
+    @jakarta.annotation.PostConstruct
+    void registerMetrics(){
+        meters.counter("flowmind.worker.fenced","queue","team");
+        for(String stage:java.util.List.of("poll","heartbeat"))
+            meters.counter("flowmind.worker.errors","queue","team","stage",stage);
+    }
+
     private TeamRuntime.Job claim(){
         // The DB cursor is shared. Local contenders would otherwise skip it and go idle.
         long started=System.nanoTime();
@@ -45,6 +52,7 @@ public class TeamWorker {
                     finally{pulse.interrupt();}
                 }
             }catch(RuntimeException error){
+                meters.counter("flowmind.worker.errors","queue","team","stage","poll").increment();
                 log.warn("Team scheduler failed, leases will expire",error);
             }finally{slots.release();}
         });
@@ -59,26 +67,31 @@ public class TeamWorker {
         }catch(InterruptedException stopped){
             Thread.currentThread().interrupt();
         }catch(RuntimeException error){
+            meters.counter("flowmind.worker.errors","queue","team","stage","heartbeat").increment();
             log.warn("Team lease renewal failed {}",job.id(),error);
         }
     }
 
     private void execute(TeamRuntime.Job job){
+        if(!runtime.allowed(job)){
+            runtime.complete(job,null,"SCOPE_CHANGED",false);
+            return;
+        }
+        Map<String,Object> result;
         try{
-            if(!runtime.allowed(job)){
-                runtime.complete(job,null,"SCOPE_CHANGED",false);
-                return;
-            }
-            Map<String,Object> result=job.node().equals("planner")
+            result=job.node().equals("planner")
                 ? Map.of("plan",experts.plan(job.tenant(),job.actor(),job.input()),"summary","已生成协作计划")
                 : experts.execute(job.tenant(),job.actor(),job.input(),job.spec(),job.results());
-            runtime.complete(job,result,null,false);
         }catch(ResponseStatusException error){
             int status=error.getStatusCode().value();
             runtime.complete(job,null,"HTTP_"+status,status>=500 || status==429 || status==408);
+            return;
         }catch(RuntimeException error){
             log.warn("Team task failed {} {}",job.id(),job.node(),error);
             runtime.complete(job,null,"EXECUTION",true);
+            return;
         }
+        // A commit failure has an unknown outcome. Let the lease recover it.
+        runtime.complete(job,result,null,false);
     }
 }

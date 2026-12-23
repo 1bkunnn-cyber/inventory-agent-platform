@@ -41,6 +41,18 @@ class TeamWorkerTest {
         verify(runtime,timeout(5000).times(8)).claim();
     }
 
+    @Test void unknownCommitOutcomeDoesNotTriggerASecondCompletion(){
+        var job=new TeamRuntime.Job("team",1,1,"scope",Map.of(),"planner",Map.of(),1,Map.of());
+        when(runtime.claim()).thenReturn(job,(TeamRuntime.Job)null);
+        when(runtime.allowed(job)).thenReturn(true);
+        doThrow(new org.springframework.transaction.TransactionSystemException("lost acknowledgement"))
+            .when(runtime).complete(eq(job),anyMap(),isNull(),eq(false));
+        worker.poll();
+        verify(runtime,timeout(5000)).complete(eq(job),anyMap(),isNull(),eq(false));
+        verify(runtime,after(150).times(1)).complete(eq(job),any(),any(),anyBoolean());
+        assertEquals(1,meters.get("flowmind.worker.errors").tag("queue","team").tag("stage","poll").counter().count());
+    }
+
     @Test void idlePollOnlyProbesOnce(){
         worker.poll();
         verify(runtime,timeout(5000)).claim();

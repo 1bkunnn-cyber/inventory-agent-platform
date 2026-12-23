@@ -49,7 +49,10 @@ class McpClient {
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NEVER).build();
 
-    McpClient(ObjectMapper json, Environment env) {
+    private final io.micrometer.core.instrument.MeterRegistry meters;
+
+    McpClient(ObjectMapper json, Environment env, io.micrometer.core.instrument.MeterRegistry meters) {
+        this.meters = meters;
         this.json = json;
         register(new Route("carrier",List.of(TOOL),env.getProperty("FLOW_MCP_ENDPOINT",""),
             env.getProperty("FLOW_MCP_TOKEN","")));
@@ -88,6 +91,23 @@ class McpClient {
     Map<String,Object> execute(Route route,String name,String query) {
         if (query!=null && !route.tools.contains(name)) throw new ResponseStatusException(FORBIDDEN);
         if (!route.configured()) throw new ResponseStatusException(SERVICE_UNAVAILABLE);
+        long started = System.nanoTime();
+        String outcome = "error";
+        try {
+            var result = invoke(route,name,query);
+            outcome = Boolean.TRUE.equals(result.get("isError")) ? "tool_error" : "success";
+            return result;
+        } catch (ResponseStatusException e) {
+            if (GATEWAY_TIMEOUT.equals(e.getStatusCode())) outcome = "timeout";
+            throw e;
+        } finally {
+            meters.timer("flowmind.mcp.request","service",route.service,
+                "operation",query==null?"discover":"call","outcome",outcome)
+                .record(System.nanoTime()-started,TimeUnit.NANOSECONDS);
+        }
+    }
+
+    private Map<String,Object> invoke(Route route,String name,String query) {
         var task = new FutureTask<>(() -> new Session(route).run(name,query));
         Thread.startVirtualThread(task);
         try {

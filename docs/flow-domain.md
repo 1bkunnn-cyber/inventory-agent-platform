@@ -1,13 +1,15 @@
 # FlowMind 业务域
 
-在已有 users 与演示账号的 MySQL 8 演示库中应用 demo/V7__flow.sql。重复执行保留已有业务数据。示范中心的 manager 和 staff 分别为 ADMIN、MEMBER。Flow 资源独立记账，与旧 materials 库存互不影响。
+按[分批履约说明](flow-v18.md)初始化 MySQL 8。仅演示库在 V7 之后、V11 之前执行 demo/flow_seed.sql。重复执行保留已有业务数据。示范中心的 manager 和 staff 分别为 ADMIN、MEMBER。Flow 资源独立记账，与旧 materials 库存互不影响。
+
+工作台默认请求 [V20 分页接口](flow-v20.md)。旧版 documents 全量读取保留给兼容调用。
 
 ## 访问范围
 
 所有 HTTP 请求都用 Bearer 登录令牌。CurrentUser 提供操作者 ID。后台任务调用 FlowService 时也必须传入已认证操作者 ID。服务重新查询租户成员关系，旧系统的 MANAGER 身份不自动赋予租户权限。
 
 - GET /api/flow/tenants 查询自己的租户。POST 提交 name 创建租户，创建者为总部 ADMIN。
-- 以下路径均相对于 /api/flow/{tenantId}/。GET members 返回组织内成员。ADMIN 可查看全部组织，POST members 用 userId、role、org 添加或调整其他账号。
+- 以下路径均相对于 /api/flow/{tenantId}/。GET members 返回组织内成员。ADMIN 可查看全部组织，POST members 用 userId、role、org 添加或调整其他账号。移除和权限变更审计见 [V19 团队准入与撤权](flow-v19.md)。
 - GET resources 查询租户共享资源。ADMIN 与 MANAGER 可 POST name、kind、total。ROOM 为独占资源，STOCK 初始数量允许为零。
 - GET documents 与 GET documents/{id}/audit 使用相同范围。ADMIN 可看全部，MANAGER 可看同组织，MEMBER 可看同组织内自己发起或获派的单据。组织以提交时为准，成员调岗后按新范围读写。
 - GET events 和 POST events/{id}/retry 限 ADMIN。GET inbox 查询本人最近 100 条可见通知。
@@ -37,4 +39,4 @@ POST documents 传 requestId、type、title，可传 note。提交后为 PENDING
 
 在 material-management-system-app 下运行 `mvn -pl mms-material-service -am test "-Dtest=FlowServiceTest" "-Dsurefire.failIfNoSpecifiedTests=false"`。H2 测试使用八线程提交 80 次申请争抢 40 件库存，并验证同一用户的预约事务未提交时另一资源仍可领用。H2 测试调整了 MySQL 排序规则和建表选项。
 
-本地演示启动后从仓库根目录运行 `python ops/flow_smoke.py --base http://127.0.0.1:19999/api`。默认地址为 http://127.0.0.1:25173/api。每次新增一个独立租户并保留验收记录。脚本检查五个并发领用请求、跨组织访问、版本冲突、采购验收重放、预约释放、工单分派及 19 条站内事件。
+本地演示启动后从仓库根目录运行 `python ops/flow_smoke.py --base http://127.0.0.1:19999/api`。默认地址为 http://127.0.0.1:25173/api。每次新增一个独立租户并保留验收记录。脚本检查五个并发领用请求、跨组织访问、版本冲突、采购验收重放、预约释放、工单分派及 分批发放、取消余量及 24 条站内事件。

@@ -14,3 +14,41 @@ groups:
         expr: sum by (application) (increase(http_server_requests_seconds_count{status=~"5.."}[2m])) > 0
         annotations:
           summary: "{{ $labels.application }} returned 5xx"
+  - name: flowmind
+    rules:
+      - alert: TeamSampleStale
+        expr: time() - flowmind_team_sample_timestamp_seconds{job="mms"} > 60
+        for: 30s
+        annotations: {summary: "Team sampling stalled on {{ $labels.instance }}"}
+      - alert: TeamDeadlineOverdue
+        expr: max(flowmind_team_overdue_seconds{job="mms"} and (time() - flowmind_team_sample_timestamp_seconds{job="mms"} <= 60)) > 60
+        for: 30s
+        annotations: {summary: "Running teams remain past deadline"}
+      - alert: TeamAdmissionPressure
+        expr: sum(increase(flowmind_team_rejected_total{job="mms"}[5m])) >= 5
+        annotations: {summary: "Repeated team admission rejections"}
+      - alert: McpRequestFailures
+        expr: sum by (service, operation) (increase(flowmind_mcp_request_seconds_count{job="mms",outcome=~"error|timeout|tool_error"}[5m])) >= 3
+        annotations: {summary: "{{ $labels.service }} MCP {{ $labels.operation }} repeatedly failed"}
+      - alert: FlowDeliverySampleStale
+        expr: time() - flowmind_delivery_sample_timestamp_seconds{job="mms"} > 60
+        for: 30s
+        annotations: {summary: "Flow delivery sampling stalled on {{ $labels.instance }}"}
+      - alert: FlowDeliveryFailed
+        expr: max(flowmind_delivery_failed{job="mms"} and (time() - flowmind_delivery_sample_timestamp_seconds{job="mms"} <= 60)) > 0
+        for: 30s
+        annotations: {summary: "Flow inbox events exhausted their retries"}
+      - alert: FlowDeliveryOverdue
+        expr: max(flowmind_delivery_overdue{job="mms"} and (time() - flowmind_delivery_sample_timestamp_seconds{job="mms"} <= 60)) > 0
+        for: 30s
+        annotations: {summary: "Flow inbox events are over 60 seconds past their next delivery time"}
+
+      - alert: FlowWorkerErrors
+        expr: sum by (queue, stage) (increase(flowmind_worker_errors_total{job="mms"}[5m])) >= 3
+        annotations: {summary: "{{ $labels.queue }} worker repeatedly failed during {{ $labels.stage }}"}
+      - alert: FlowLeaseContention
+        expr: sum by (queue) (increase(flowmind_worker_fenced_total{job="mms"}[5m])) >= 5
+        annotations: {summary: "{{ $labels.queue }} rejected repeated stale writes"}
+      - alert: FlowDeliveryTransactionErrors
+        expr: sum(increase(flowmind_delivery_attempts_total{job="mms",result="error"}[5m])) >= 3
+        annotations: {summary: "Flow delivery could not commit multiple polling transactions"}

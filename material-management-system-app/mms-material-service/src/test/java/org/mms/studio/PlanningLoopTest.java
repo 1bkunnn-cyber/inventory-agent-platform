@@ -188,6 +188,11 @@ class PlanningLoopTest {
             assertEquals(3,selection.promptRevision());
         }
         verify(flow,times(1)).resources(7,1);
+        when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","ADMIN","org","HQ","grantRevision",1L)));
+        assertTrue(api.history(1).isEmpty());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->api.plan(1,req));
+        when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","ADMIN","org","HQ")));
+        assertEquals(1,api.history(1).size());
         db.update("insert into fm_definition values(1,'kb','doc',1)");
         assertTrue(api.history(1).isEmpty());
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->api.plan(1,req));

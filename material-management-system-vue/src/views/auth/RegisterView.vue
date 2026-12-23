@@ -4,6 +4,7 @@
     <el-card class="register-card">
       <h1>{{ projectStore.getProjectName }}</h1>
       <h2>注册</h2>
+      <p>注册后请登录，再联系团队管理员加入租户。邀请码只能使用一次。</p>
       <el-form
         :model="form"
         :rules="rules"
@@ -16,29 +17,13 @@
           :prop="field.key"
         >
           <el-input
-            v-if="field.type === 'text' || field.type === 'password'"
-            v-model="form[field.key]"
+              v-model="form[field.key]"
             :type="field.type"
             :placeholder="field.placeholder"
             :prefix-icon="getIcon(field.key)"
             :show-password="field.type === 'password'"
             clearable
           />
-          <el-select
-            v-else-if="field.type === 'select'"
-            v-model="form[field.key]"
-            :placeholder="field.placeholder"
-            style="width: 100%"
-            clearable
-          >
-            <el-option
-              v-for="option in roleOptions"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-              :disabled="option.disabled"
-            />
-          </el-select>
         </el-form-item>
         <el-form-item>
           <el-button
@@ -64,18 +49,14 @@
 import { ref, computed } from 'vue';
 import { ElMessage, type FormInstance } from 'element-plus';
 import { useRouter } from 'vue-router';
-import { useUserStore, userFields, type UserField } from '@/stores/user';
-import { useRoleStore } from '@/stores/project/role';
+import { useUserStore, userFields } from '@/stores/user';
 import { useProjectStore } from '@/stores/project/project';
 import { User, Lock, UserFilled } from '@element-plus/icons-vue';
 
 const router = useRouter();
 const userStore = useUserStore();
-const roleStore = useRoleStore();
 const projectStore = useProjectStore();
 
-// 使用 roleNames 作为 el-select 的选项
-const roleOptions = computed(() => roleStore.roleNames);
 
 // 动态表单数据
 const form = ref<Record<string, string>>({});
@@ -125,17 +106,16 @@ const getIcon = (key: string) => {
 
 // 表单提交
 const onSubmit = async () => {
-  if (!formRef.value) return;
+  if (!formRef.value || loading.value) return;
 
   try {
-    await formRef.value.validate();
     loading.value = true;
+    if (!await formRef.value.validate().catch(() => false)) return;
     await userStore.register(form.value);
     ElMessage.success('注册成功');
-    router.push('/');
-  } catch (error) {
-    console.log(error);
-    ElMessage.error('注册失败，请检查输入信息');
+    router.replace('/login');
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.message || '结果未确认，请先尝试登录，再联系管理员核实邀请码');
   } finally {
     loading.value = false;
   }

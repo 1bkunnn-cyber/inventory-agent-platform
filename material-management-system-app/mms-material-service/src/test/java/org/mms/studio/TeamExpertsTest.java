@@ -17,7 +17,8 @@ class TeamExpertsTest {
     final Map<String,Map<String,Object>> results=new HashMap<>();
 
     private Map<String,Object> doc(int id,String type,String status,int qty) {
-        return Map.of("id",id,"type",type,"status",status,"resourceId",5,"quantity",qty);
+        return Map.of("id",id,"type",type,"status",status,"resourceId",5,"quantity",qty,
+            "fulfilled","STOCK".equals(type)&&"COMPLETED".equals(status)?qty:0);
     }
     @BeforeEach void setup() throws Exception {
         when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","ADMIN")));
@@ -64,6 +65,20 @@ class TeamExpertsTest {
         for(var deps:List.of(List.of(),List.of("risk"),List.of("custom_other"),List.of("inventory","inventory"),
                 List.of("review"),List.of("http://localhost"),List.of(1)))
             assertThrows(ResponseStatusException.class,()->TeamRegistry.capability(Map.of("tool","custom_ok","requires",deps)));
+    }
+
+    @Test void consumptionCountsPostedBatchesEvenAfterCancellation() {
+        var partial=new HashMap<>(doc(4,"STOCK","APPROVED",10));
+        partial.put("fulfilled",2L);
+        var cancelled=new HashMap<>(doc(5,"STOCK","CANCELLED",9));
+        cancelled.put("fulfilled",3L);
+        when(flow.documents(7,1)).thenReturn(List.of(partial,cancelled,
+            doc(6,"STOCK","COMPLETED",4),doc(7,"STOCK","PENDING",9),
+            doc(8,"PURCHASE","COMPLETED",15)));
+        run(experts.plan(1,7,input));
+        assertEquals(9L,results.get("consumption").get("consumed"));
+        assertEquals(List.of(4L,5L,6L),results.get("consumption").get("documentIds"));
+        verify(flow,never()).create(anyLong(),anyLong(),anyMap());
     }
 
     @Test @SuppressWarnings("unchecked") void netAndStaleConfirmation() {

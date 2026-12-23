@@ -31,13 +31,30 @@ jobs:
       - run: npm run build
       - run: npm test
   containers:
+    needs: [backend, frontend]
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: delivery
     timeout-minutes: 30
     env:
       COMPOSE_PARALLEL_LIMIT: "3"
       COMPOSE_PROJECT_NAME: mmsci
     steps:
       - uses: actions/checkout@v4
+      - name: Package committed source and verify the delivered archive
+        working-directory: .
+        run: |
+          python3 ops/test_release.py
+          python3 ops/test_preflight.py
+          python3 -m venv "$RUNNER_TEMP/recovery"
+          "$RUNNER_TEMP/recovery/bin/pip" install 'cryptography>=44,<49'
+          "$RUNNER_TEMP/recovery/bin/python" -m unittest discover -s ops -p test_recovery.py
+          python3 -m unittest discover -s ops -p test_agent_value.py
+          python3 ops/package.py release
+          python3 ops/verify_release.py release/*.zip --expected-commit "$GITHUB_SHA"
+          (cd release && sha256sum -c *.sha256)
+          unzip -q release/*.zip -d delivery
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -51,16 +68,25 @@ jobs:
             echo "$key=$value" >> "$GITHUB_ENV"
           done
           docker compose version
+      - name: Verify a separate trial volume has no demo identities or resources
+        run: |
+          trial() { docker compose -p flowmind_ci_trial -f compose.yaml -f compose.trial.yaml "$@"; }
+          trap 'trial down -v' EXIT
+          python3 ops/preflight.py --fresh --project flowmind_ci_trial
+          trial up -d --wait --wait-timeout 180 db
+          trial exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_PASSWORD"; mysql -umms -BN portfolio -e "SELECT (SELECT count(*) FROM users)+(SELECT count(*) FROM flow_member)+(SELECT count(*) FROM flow_tenant)+(SELECT count(*) FROM flow_resource)"' | grep -x 0
       - name: Build and start isolated Compose stack
         run: |
           docker compose config --quiet
           docker compose -f compose.yaml -f compose.nacos.yaml config --quiet
-          docker compose up -d --build --wait --wait-timeout 360
-          docker compose ps
+          python3 ops/deliver.py up
+          python3 ops/deliver.py accept
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/ops:/rules:ro" -w /rules prom/prometheus:v3.5.0 check rules rules.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/ops:/rules:ro" -w /rules prom/prometheus:v3.5.0 test rules rules.test.yml
       - name: Verify inventory, database, Redis and async alerts
         run: python3 ops/smoke.py
       - name: Verify real browser sessions through Nginx
-        working-directory: material-management-system-vue
+        working-directory: delivery/material-management-system-vue
         run: |
           npm ci
           npm run test:container
@@ -101,6 +127,7 @@ jobs:
         run: |
           python3 ops/test_failover.py
           python3 ops/failover.py
+          python3 ops/delivery_smoke.py
           python3 ops/smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/studio_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
@@ -117,3 +144,10 @@ jobs:
           docker compose logs --no-color db | grep -Ei 'error|failed' || true
       - if: always()
         run: docker compose -f compose.yaml -f compose.nacos.yaml down
+      - name: Upload verified source delivery
+        uses: actions/upload-artifact@v4
+        with:
+          name: flowmind-source-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14

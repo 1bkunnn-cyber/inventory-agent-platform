@@ -23,6 +23,21 @@ async function run(role,width){
  const run={id:'r1',conversationId:'c1',message:'申请手套',status:'RUNNING',steps:[],mode:'offline',tokens:0}
  let confirms=0, studioConfirms=0, started=false
  const manager=role==='MANAGER'
+ const stock={id:8,title:'分批领用',type:'STOCK',ownerId:2,resourceId:3,quantity:6,fulfilled:2,status:'APPROVED',version:3}
+ const commands=[]
+ let failPage=true,releaseSlow
+ const slow=new Promise(resolve=>releaseSlow=resolve)
+ let releaseTeam
+ const delayedTeam=new Promise(resolve=>releaseTeam=resolve)
+ let revoked=false,removed=false,removalAttempts=0
+ const prompts=[]
+ page.on('dialog',dialog=>{
+   if(dialog.message().includes('移除')){
+     prompts.push(dialog.message())
+     if(prompts.length===1)return dialog.dismiss()
+   }
+   return dialog.accept()
+ })
  const account={id:manager?1:2,role,username:manager?'manager':'staff',token:'fixture'}
  await page.route('**/*',async route=>{
    const req=route.request()
@@ -33,13 +48,58 @@ async function run(role,width){
      return route.fulfill({body:file,contentType:path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html'})
    }
    if(path.startsWith('/api/flow/')){
+     if(path==='/api/flow/1/members/2'&&req.method()==='DELETE'){
+       assert.equal(params.get('revision'),'7')
+       if(++removalAttempts===1)return route.fulfill({status:409,json:{message:'请先处理未结申请'}})
+       removed=true
+       return route.fulfill({json:{removed:true}})
+     }
+     if(revoked&&path==='/api/flow/1/members')return route.fulfill({status:403,json:{}})
      const report={goal:'核查库存',answer:'库存不足',steps:1,mode:'offline',modelCalls:0,status:'needs_review',stopReason:'step_budget',review:'请补充制度',trace:[{agent:'inventory',action:'availability',source:'tenant',observation:'余量为零'}],evidence:[{id:'E1',tool:'availability',content:'零库存'}]}
      if(path.endsWith('/plan'))return route.fulfill({json:report})
+     if(path==='/api/flow/1/documents/8/actions'){
+       const body=req.postDataJSON()
+       commands.push(body)
+       if(body.action==='COMPLETE'&&commands.length===1){
+         Object.assign(stock,{fulfilled:4,version:4})
+         return route.abort('failed')
+       }
+       if(body.action==='CANCEL')stock.status='CANCELLED'
+       return route.fulfill({json:stock})
+     }
+     if(path==='/api/flow/1/resources/3/ledger'){
+       return route.fulfill({json:{balance:{id:3,opening:9,total:5,expected:5,reserved:0,expectedReserved:0},entries:[{id:11,documentId:8,delta:-2,version:4}]}})
+     }
      const fixtures={
-       tenants:[{id:1,name:'研发团队',role:manager?'ADMIN':'MEMBER',userId:account.id}],
+       resources:[{id:3,kind:'STOCK',name:'演示手套',total:9-stock.fulfilled,reserved:stock.status==='CANCELLED'?0:6-stock.fulfilled}],
+       tenants:[{id:1,name:'研发团队',role:manager?'ADMIN':'MEMBER',userId:account.id},{id:2,name:'运营团队',role:'MANAGER',userId:account.id}],
+       members:path.startsWith('/api/flow/2/')?[{userId:3,role:'MEMBER',org:'运营',revision:1}]:
+        [{userId:1,role:'ADMIN',org:'总部',revision:1},...(removed?[]:[{userId:2,role:'MEMBER',org:'研发',revision:7}])],
        workflows:[{id:'support',name:'设备报修',version:1,nodes:[{id:'a',tool:'policy',after:[]}]}],
        documents:[{id:3,title:'测试记录',body:'设备管理制度',status:'PENDING',type:'TICKET'}],
        runs:[{id:13,message:"调查",investigation:report,status:"NEEDS_REVIEW"},{id:12,message:'现场报修',steps:[{tool:'policy',result:'已查验'}],status:studioConfirms?'CONFIRMED':'WAITING_CONFIRMATION',orderId:studioConfirms?52:null,draft:{title:'测试草稿'}}]
+     }
+     if(/^\/api\/flow\/\d+\/documents$/.test(path)&&req.method()==='GET')errors.push('unexpected unbounded documents read')
+     if(path.endsWith('/documents/page')){
+       assert.equal(params.get('limit'),'20')
+       const queue=params.get('queue'), query=params.get('q'), before=params.get('before')
+       if(query==='慢查询')await slow
+       if(query==='旧租户'){
+         await delayedTeam
+         return route.fulfill({status:403,json:{message:'旧租户权限失效'}})
+       }
+       if(query==='翻页'&&before&&failPage){
+         failPage=false
+         return route.fulfill({status:503,json:{message:'暂时不可用'}})
+       }
+       const all=query==='翻页'?Array.from({length:21},(_,i)=>({id:21-i,type:'TICKET',title:'翻页记录 '+(21-i),status:'COMPLETED'})):
+         query==='慢查询'?[{id:91,title:'过时响应'}]:
+         [...fixtures.documents,...(path.startsWith('/api/flow/1/')?[stock]:[])].filter(x=>x.title.includes(query))
+       const groups={all,mine:all.filter(x=>x.ownerId===account.id),review:all.filter(x=>manager&&x.status==='PENDING'),
+         work:all.filter(x=>manager&&x.status==='APPROVED'),done:all.filter(x=>x.status==='COMPLETED')}
+       const counts=Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,v.length]))
+       const matching=groups[queue].filter(x=>!before||x.id<Number(before))
+       return route.fulfill({json:{counts,items:matching.slice(0,20),nextBefore:matching.length>20?matching[19].id:null}})
      }
      if(path.endsWith('/runs')&&req.method()==='POST'){
        const input=req.postDataJSON()
@@ -189,8 +249,113 @@ async function run(role,width){
  }
  await fits()
  await navigate('协同中心')
- await button('处理与记录').click()
+ const searchDocs=page.getByLabel('搜索单据')
+ await searchDocs.fill('翻页')
+ await button('全部 21').waitFor()
+ await button('下一页').click()
+ await button('重试查询').waitFor()
+ assert.equal(await page.locator('.flow article').count(),0)
+ await button('重试查询').click()
+ await page.getByText('第 2 页 · 共 21 条').waitFor()
+ await page.getByText('翻页记录 1',{exact:true}).waitFor()
+ await fits()
+ await button('上一页').click()
+ await page.getByText('第 1 页 · 共 21 条').waitFor()
+ const startedSlow=page.waitForRequest(r=>new URL(r.url()).searchParams.get('q')==='慢查询')
+ await searchDocs.fill('慢查询')
+ await startedSlow
+ await searchDocs.fill('领用')
+ await button('全部 1').waitFor()
+ releaseSlow()
+ await page.getByText('分批领用',{exact:true}).waitFor()
+ assert.equal(await page.getByText('过时响应').count(),0)
+ await searchDocs.fill('')
+ await button('全部 2').waitFor()
+ await button('＋ 发起申请').click()
+ assert.ok(await page.getByPlaceholder('单据标题').evaluate(el=>el===document.activeElement))
+ if(manager)await button('待我审批 1').click()
+ else{
+   await button('待我完成 0').click()
+   await page.getByText('当前没有待处理的单据').waitFor()
+   await button('全部 2').click()
+ }
+ await button('处理与记录').first().click()
  await page.getByPlaceholder('处理意见').or(page.getByText('发起业务')).last().waitFor()
+ await fits()
+ await button('全部 2').click()
+ const item=page.locator('article').filter({hasText:'分批领用'})
+ await item.getByText('处理与记录').click()
+ await button('取消余量').waitFor()
+ if(manager){
+   const amount=page.getByLabel('本次发放')
+   for(const invalid of ['0','1.5','5']){
+     await amount.fill(invalid)
+     assert.ok(await button('确认发放').isDisabled())
+   }
+   await amount.fill('2')
+   await button('确认发放').click()
+   await button('重试原请求').waitFor()
+   await page.reload()
+   await button('重试原请求').click()
+   await button('重试原请求').waitFor({state:'hidden'})
+   assert.equal(commands.length,2)
+   assert.ok(commands[0].requestId)
+   assert.deepEqual(commands[0],commands[1])
+   assert.equal(commands[0].quantity,2)
+   assert.equal(commands[0].version,3)
+   await item.getByText('已发放 4 / 6').waitFor()
+   await item.getByText('处理与记录').click()
+ }else assert.equal(await button('确认发放').count(),0)
+ await button('取消余量').click()
+ await item.getByText(manager?'已释放 2':'已释放 4').waitFor()
+ assert.equal(commands.at(-1).action,'CANCEL')
+ assert.ok(!('quantity' in commands.at(-1)))
+ await button('资源台账').click()
+ if(manager){
+   await button('库存对账').click()
+   await page.getByText('账实一致').waitFor()
+   await page.getByText(/流水 #11/).waitFor()
+ }else assert.equal(await button('库存对账').count(),0)
+ if(manager){
+   await button('团队成员').click()
+   await page.getByText('全租户 · 共 2 人').waitFor()
+   assert.equal(await button('移除成员 #1').count(),0)
+   const remove=button('移除成员 #2')
+   await remove.click()
+   assert.match(prompts[0],/研发团队.*#2.*研发 · 成员/)
+   assert.equal(removalAttempts,0)
+   await remove.click()
+   await page.locator('.flow [role=alert]').filter({hasText:'请先处理未结申请'}).waitFor()
+   await remove.click()
+   await page.getByText('全租户 · 共 1 人').waitFor()
+   assert.equal(await remove.count(),0)
+   assert.equal(removalAttempts,2)
+   const teams=page.locator('.flow > .bar select')
+   await button('业务单据').click()
+   const oldRequest=page.waitForRequest(r=>new URL(r.url()).searchParams.get('q')==='旧租户')
+   await searchDocs.fill('旧租户')
+   await oldRequest
+   await teams.selectOption('2')
+   await button('全部 1').waitFor()
+   releaseTeam()
+   assert.equal(await searchDocs.inputValue(),'')
+   assert.equal(await item.count(),0)
+   await button('团队成员').click()
+   await page.getByText('运营 · 成员').waitFor()
+   assert.equal(await button('移除成员 #3').count(),0)
+   assert.equal(await button('保存成员').count(),0)
+   await teams.selectOption('1')
+   await button('团队成员').click()
+   await page.getByText('总部 · 管理员').waitFor()
+   revoked=true
+   await page.locator('.flow').getByRole('button',{name:'刷新',exact:true}).click()
+   await page.getByText(/已清空工作区/).first().waitFor()
+   assert.equal(await page.locator('.flow fieldset').count(),0)
+   assert.equal(await teams.locator('option').count(),0)
+   revoked=false
+   await page.locator('.flow').getByRole('button',{name:'刷新',exact:true}).click()
+   await button('团队成员').waitFor()
+ }else assert.equal(await button('团队成员').count(),0)
  await fits()
  await navigate('Agent Studio')
  await page.getByPlaceholder('描述需要处理的问题').fill('设备故障')
@@ -220,7 +385,39 @@ async function run(role,width){
  await page.close()
  console.log(role,width,'passed')
 }
+async function registration(){
+ const page=await browser.newPage({viewport:{width:375,height:800}})
+ page.setDefaultTimeout(8000)
+ let attempts=0
+ await page.route('**/*',async route=>{
+   const req=route.request(), path=new URL(req.url()).pathname
+   if(path==='/api/users/register'){
+     const body=req.postDataJSON()
+     assert.equal(body.inviteCode,'a'.repeat(64))
+     assert.ok(!('role' in body))
+     if(++attempts===1)return route.fulfill({status:400,json:{message:'邀请码已失效'}})
+     return route.fulfill({json:{code:200,data:{id:17,username:body.username}}})
+   }
+   if(path.startsWith('/api/'))return route.fulfill({json:{code:200,data:[]}})
+   const file=assets.get(path.includes('.')?path:'/index.html')
+   if(!file)return route.abort()
+   return route.fulfill({body:file,contentType:path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html'})
+ })
+ await page.goto('http://localhost/register')
+ for(const [label,value] of [['请输入用户名','new-user'],['请输入密码','test-password'],['请输入岗位名称','采购'],['试用邀请码','a'.repeat(64)]])
+   await page.getByPlaceholder(label).fill(value)
+ const submit=page.getByRole('button',{name:'注册'})
+ await submit.click()
+ await page.getByText('邀请码已失效').waitFor()
+ await submit.click()
+ await page.waitForURL('**/login')
+ assert.equal(attempts,2)
+ assert.equal(await page.evaluate(()=>localStorage.getItem('user')),null)
+ await page.close()
+ console.log('registration passed')
+}
 try{
+ await registration()
  await run('MANAGER',1366)
  await run('EMPLOYEE',375)
  await run('MANAGER',375)

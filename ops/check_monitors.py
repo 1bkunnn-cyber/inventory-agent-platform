@@ -20,8 +20,9 @@ for attempt in range(30):
         panels = read("dashboards/uid/mms-ops")["dashboard"]["panels"]
         result = read("datasources/proxy/uid/mms-prom/api/v1/query?query=sum%28up%7Bjob%3D%22mms%22%7D%29")
         agent = read("dashboards/uid/mms-agent")["dashboard"]["panels"]
-        if len(agent) == 6 and len(panels) == 8 and float(result["data"]["result"][0]["value"][1]) == 4:
-            print("Grafana: 8 platform and 6 assistant panels and 4 live Prometheus targets")
+        recovery = read("dashboards/uid/flow-recovery")["dashboard"]["panels"]
+        if len(recovery) == 6 and len(agent) == 6 and len(panels) == 8 and float(result["data"]["result"][0]["value"][1]) == 4:
+            print("Grafana: 8 platform, 6 recovery and 6 assistant panels and 4 live Prometheus targets")
             break
     except (OSError, KeyError, IndexError, ValueError) as exc:
         print(type(exc).__name__)

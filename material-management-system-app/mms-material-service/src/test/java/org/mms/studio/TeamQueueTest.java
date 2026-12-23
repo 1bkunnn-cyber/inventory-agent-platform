@@ -12,6 +12,22 @@ class TeamQueueTest {
     final SimpleMeterRegistry meters=new SimpleMeterRegistry();
     final TeamQueue queue=new TeamQueue(db,meters,2);
 
+    @Test void samplingRetainsLastGoodReadingOnFailure(){
+        when(db.queryForObject(contains("MIN(deadline)"),eq(Long.class)))
+            .thenReturn(71L).thenThrow(new IllegalStateException()).thenReturn(0L);
+        var age=meters.get("flowmind.team.overdue.seconds").gauge();
+        var timestamp=meters.get("flowmind.team.sample.timestamp.seconds").gauge();
+        assertEquals(0,timestamp.value());
+        queue.sample();
+        double first=timestamp.value();
+        assertTrue(first>0);
+        assertThrows(IllegalStateException.class,queue::sample);
+        assertEquals(first,timestamp.value());
+        assertEquals(71,age.value());
+        queue.sample();
+        assertEquals(0,age.value());
+    }
+
     @Test void admissionIncludesThePendingInsert(){
         assertThrows(IllegalArgumentException.class,()->new TeamQueue(db,meters,0));
         when(db.queryForObject(anyString(),eq(Long.class),eq(7L))).thenReturn(2L,3L);

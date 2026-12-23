@@ -102,7 +102,20 @@ def smoke(base):
     b = snapshot['balance']
     assert b['opening'] == 10 and b['expected'] == b['total'] == 19
     assert b['reserved'] == b['expectedReserved'] == 0
-    assert len(call(ledger + '?before=' + str(order['id']))['entries']) == 1
+    assert len(call(ledger + '?before=' + str(snapshot['entries'][0]['id']))['entries']) == 1
+    batch = act(submit('STOCK', 'split', resourceId=stock, quantity=8), 'APPROVE')
+    partial = act(batch, 'COMPLETE', quantity=3)
+    assert partial['fulfilled'] == 3 and partial['status'] == 'APPROVED'
+    assert act(batch, 'COMPLETE', quantity=3)['version'] == partial['version']
+    act(batch, 'COMPLETE', expect=(409,), quantity=2)
+    balance(16, 5)
+    second = act(partial, 'COMPLETE', quantity=2)
+    assert second['fulfilled'] == 5
+    assert act(second, 'CANCEL', staff)['status'] == 'CANCELLED'
+    balance(14, 0)
+    report = call(ledger)
+    assert [r['delta'] for r in report['entries']] == [-2, -3, 12, -3]
+    assert report['balance']['expected'] == 14 and report['balance']['expectedReserved'] == 0
     for path in ('materials/page', 'warehouses/alerts', 'ai/runs'):
         denied = requests.get(base+'/'+path, headers={'Authorization':'Bearer '+manager,
                               'X-Tenant-Id':str(tenant)}, timeout=10)
@@ -131,7 +144,23 @@ def smoke(base):
             raise AssertionError([e for e in events if e['status'] != 'SENT'])
         sleep(1)
     inbox = call('inbox')
-    assert len(events) == len(set(x['eventId'] for x in inbox)) == len(inbox) == 19
+    assert len(events) == len(set(x['eventId'] for x in inbox)) == len(inbox) == 24
+    first = call('documents/page?limit=2')
+    second = call('documents/page?limit=2&before='+str(first['nextBefore']))
+    assert first['counts'] == second['counts']
+    assert [x['id'] for x in first['items']+second['items']] == [x['id'] for x in call('documents')[:4]]
+    assert call('documents/page?queue=review',token=staff)['items'] == []
+    def remove(revision, expected):
+        response = requests.delete(base+'/flow/'+prefix+'members/2', params={'revision':revision},
+                                   headers={'Authorization':'Bearer '+manager}, timeout=15, allow_redirects=False)
+        assert response.status_code == expected, response.status_code
+    before = next(m['revision'] for m in call('members') if m['userId']==2)
+    remove(before, 200)
+    call('documents', token=staff, expect=(403,))
+    call('members', dict(userId=2, role='MEMBER', org='总部'))
+    remove(before, 409)
+    assert [m['action'] for m in call('members/history')[:2]] == ['ADD','REMOVE']
+    call('members/history', token=staff, expect=(403,))
     print('PASS tenant, organization, concurrent stock, booking, SLA, receipt, audit, inbox')
 
 

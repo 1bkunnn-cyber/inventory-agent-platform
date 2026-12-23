@@ -1,8 +1,26 @@
 # FlowMind · 企业资源与服务工作流平台
 
+[V21 交付与灾备实测](docs/flow-v21.md) · [部署预检](docs/deploy-v21.md) · [源码验包](docs/release-v21.md) · [Agent 业务评测](docs/agent-value.md)
+
 [![持续集成](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml)
 
 FlowMind 将资源领用、会议室预约、采购和服务工单放入同一套租户权限、单据和事件机制。Studio 支持发布、回滚工作流，按当前身份检索制度、查看业务证据并生成待确认草稿。规划器按观测分派库存、运营和知识查询，复核结果控制是否继续生成草稿。异步任务由多个实例竞争领取，可从检查点恢复。
+
+## 交付与试用
+
+[V20 单据分页、异步恢复与监控实测](docs/flow-v20.md) · 已有 V19 数据卷请先执行 `demo/V20__paging.sql`。
+
+[V19 团队试用、邀请码、成员撤权与复现](docs/flow-v19.md) · [分批领用、空库试用、迁移回退与实测](docs/flow-v18.md)。下方默认命令会导入公开演示账号，团队试用请使用独立项目和试用覆盖文件。
+
+解压经过校验的源码包，准备 Python 3.10+ 和 Docker Compose v2.24+，在独立演示环境执行以下命令。首次构建需要联网。无需下载大模型。
+
+```sh
+python ops/deliver.py up
+python ops/deliver.py accept
+```
+
+访问 [本机工作台](http://127.0.0.1:25173/login)。验收命令会写入独立演示租户。详见[业务操作](docs/business-demo.md)、[服务告警与排障](docs/service-health.md)、[交付与回退](docs/delivery.md)。
+
 
 [动态工具库](material-management-system-app/docs/agent-runtime.md) · [跨业务评测](ai/eval/reviewer_extended.md) · [反馈规划与插件运行时](docs/flowmind/feedback-runtime.md) · [小模型与协作验收](docs/flowmind/small-model.md) · [采购协作与双模型验收](docs/flowmind/team-acceptance.md) · [演示与验收](docs/flowmind/acceptance.md) · [架构决策](docs/flowmind/design.md) · [业务与并发](docs/flow-domain.md) · [Agent 与 Harness](docs/flow-harness.md) · [前端操作](docs/flow-web.md)
 
@@ -19,7 +37,7 @@ logs/mcp-env/Scripts/python.exe -m pip install -r ai/mcp/requirements.txt
 ./demo/start.ps1
 ```
 
-已有 V14 的 Compose 数据卷需先备份数据库，按顺序在 portfolio 库执行 `demo/V15__fair.sql` 、`demo/V16__mcp.sql` 和 `demo/V17__routes.sql`。本地启动脚本自动迁移。使用 `python ops/external_mcp_smoke.py --base http://127.0.0.1:19999/api` 验证本地授权、发现、报价、仓库鉴权和审计。
+已有 V14 的 Compose 数据卷需先备份数据库，按顺序在 portfolio 库执行 `demo/V15__fair.sql` 、`demo/V16__mcp.sql` 、`demo/V17__routes.sql` 、`demo/V18__fulfillment.sql` 、`demo/V19__access.sql` 和 `demo/V20__paging.sql`。本地启动脚本自动迁移。使用 `python ops/external_mcp_smoke.py --base http://127.0.0.1:19999/api` 验证本地授权、发现、报价、仓库鉴权和审计。
 
 [轻量决策实验](material-management-system-app/docs/planning-feedback.md)可用 `python ai/eval/planning_bandit.py` 复现。探索策略默认关闭。
 

@@ -34,7 +34,8 @@ public class PlanningController {
             .findFirst().orElseThrow(()->new ResponseStatusException(FORBIDDEN));
         var revisions=db.query("SELECT uid,MAX(revision) FROM fm_definition WHERE tenant_id=? AND category='kb' GROUP BY uid ORDER BY uid",
             (rs,i)->rs.getString(1)+"@"+rs.getInt(2),t);
-        return hash(Arrays.asList(member.get("role"),member.get("org"),revisions));
+        Object grant=member.get("grantRevision");
+        return hash(Arrays.asList(member.get("role"),member.get("org"),grant==null?revisions:List.of(grant,revisions)));
     }
     private Result decode(String raw){
         try{return json.readValue(raw,Result.class);}catch(Exception e){throw new IllegalStateException(e);}
@@ -89,7 +90,10 @@ public class PlanningController {
         try{
             var prior=recent(t,actor,scope);
             Result result=new PlanningLoop(models,actor,t,50000).runWithHistory(req.goal(),req.maxSteps(),prior,
-                System.currentTimeMillis(),tool->tools.observe(tool,actor,t,req.goal()));
+                System.currentTimeMillis(),tool->{
+                    revalidate(t,actor,scope);
+                    return tools.observe(tool,actor,t,req.goal());
+                });
             revalidate(t,actor,scope);
             if(db.update("UPDATE fm_plan SET payload=? WHERE tenant_id=? AND actor=? AND request_key=? AND owner_id=? AND lease_ms>? AND payload IS NULL",
                 json.writeValueAsString(result),t,actor,req.requestKey(),owner,System.currentTimeMillis())!=1)

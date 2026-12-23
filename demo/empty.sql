@@ -1,0 +1,1 @@
+-- Trial installation intentionally skips all synthetic rows.

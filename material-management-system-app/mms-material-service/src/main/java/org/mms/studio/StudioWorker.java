@@ -9,8 +9,16 @@ import org.springframework.stereotype.Component;
 @lombok.extern.slf4j.Slf4j
 public class StudioWorker {
     private final StudioQueue queue;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
     private final StudioController studio;
     private final Semaphore slots=new Semaphore(2);
+
+    @jakarta.annotation.PostConstruct
+    void registerMetrics(){
+        meters.counter("flowmind.worker.fenced","queue","studio");
+        for(String stage:java.util.List.of("poll","heartbeat"))
+            meters.counter("flowmind.worker.errors","queue","studio","stage",stage);
+    }
 
     private void heartbeat(StudioQueue.Job job){
         // Bound renewal so a stuck external call cannot keep a job forever.
@@ -22,6 +30,7 @@ public class StudioWorker {
         }catch(InterruptedException stopped){
             Thread.currentThread().interrupt();
         }catch(RuntimeException ex){
+            meters.counter("flowmind.worker.errors","queue","studio","stage","heartbeat").increment();
             log.warn("Could not renew Studio lease {}",job.id(),ex);
         }
     }
@@ -38,6 +47,7 @@ public class StudioWorker {
                     finally{renewer.interrupt();}
                 }
             }catch(RuntimeException failure){
+                meters.counter("flowmind.worker.errors","queue","studio","stage","poll").increment();
                 log.warn("Studio worker failed, lease recovery enabled",failure);
             }finally{
                 slots.release();

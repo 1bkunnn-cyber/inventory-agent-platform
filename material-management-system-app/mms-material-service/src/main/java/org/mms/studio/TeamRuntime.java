@@ -107,7 +107,7 @@ public class TeamRuntime {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public void complete(Job j,Map<String,Object> result,String failure,boolean retryable){
         var teams=db.queryForList("SELECT tokens,replans FROM fm_team WHERE uid=? AND status='RUNNING' FOR UPDATE",j.id);
-        if(teams.isEmpty())return;
+        if(teams.isEmpty()){queue.fenced();return;}
         var team=teams.getFirst();
         if(!allowed(j)){
             failure="SCOPE_CHANGED";
@@ -117,12 +117,21 @@ public class TeamRuntime {
         String next=failure==null?"COMPLETED":retry?"READY":"FAILED";
         // Check the deadline before publishing any late result, including to task history.
         if(db.queryForList("SELECT uid FROM fm_team WHERE uid=? AND deadline>NOW(6)",j.id).isEmpty()){
+            // A stale attempt must never terminate its successor, even on timeout.
+            if(db.queryForList("SELECT node_id FROM fm_team_task"+LEASE+" FOR UPDATE",
+                    j.id,j.node,owner,j.attempt).isEmpty()){
+                queue.fenced();
+                return;
+            }
             stop(j.id,"FAILED","超出 180 秒执行预算");
             return;
         }
         if(db.update("""
             UPDATE fm_team_task SET status=?,result_json=?,failure=?,ready_at=TIMESTAMPADD(SECOND,?,NOW(6))
-            """+LEASE,next,failure==null?encode(result):null,failure,1<<j.attempt,j.id,j.node,owner,j.attempt)!=1)return;
+            """+LEASE,next,failure==null?encode(result):null,failure,1<<j.attempt,j.id,j.node,owner,j.attempt)!=1){
+            queue.fenced();
+            return;
+        }
         if(failure!=null){
             send(j.id,j.node,"scheduler",retry?"RETRY":"FAILED",failure);
             if(!retry)stop(j.id,"FAILED",failure);
