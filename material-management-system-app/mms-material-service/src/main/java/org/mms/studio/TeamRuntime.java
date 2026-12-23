@@ -15,6 +15,7 @@ public class TeamRuntime {
     private final ObjectMapper json;
     private final JdbcTemplate db;
     private final StudioController studio;
+    private final TeamQueue queue;
     private final String owner=UUID.randomUUID().toString();
     record Job(String id,long tenant,long actor,String scope,Map<String,Object> input,String node,
                Map<String,Object> spec,int attempt,Map<String,Map<String,Object>> results){}
@@ -56,23 +57,20 @@ public class TeamRuntime {
     // All lifecycle transitions lock the parent first. No lock spans an expert call.
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Job claim(){
-        var rows=db.queryForList("""
-            SELECT *,IF(deadline<=NOW(6),'Y','N') AS expired FROM fm_team t WHERE status='RUNNING' AND
-              (deadline<=NOW(6) OR EXISTS (SELECT 1 FROM fm_team_task n WHERE n.team_id=t.uid
-              AND n.status IN ('READY','RUNNING') AND n.ready_at<=NOW(6)))
-            ORDER BY deadline LIMIT 1 FOR UPDATE SKIP LOCKED
-            """);
-        if(rows.isEmpty())return null;
-        var team=rows.getFirst();
+        var team=queue.next();
+        if(team==null)return null;
         String id=team.get("uid").toString();
         if("Y".equals(team.get("expired"))){
             stop(id,"FAILED","超出 180 秒执行预算");
             return null;
         }
-        var node=db.queryForMap("""
+        var candidates=db.queryForList("""
             SELECT * FROM fm_team_task WHERE team_id=? AND status IN ('READY','RUNNING')
             AND ready_at<=NOW(6) ORDER BY ready_at,position_no LIMIT 1 FOR UPDATE
             """,id);
+        // A heartbeat may have renewed the lease since the candidate scan.
+        if(candidates.isEmpty())return null;
+        var node=candidates.getFirst();
         String key=node.get("node_id").toString();
         int attempt=((Number)node.get("epoch")).intValue()+1;
         if(attempt>3){

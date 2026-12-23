@@ -13,6 +13,30 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class PlanningLoopTest {
+    @Test void boundedFirstReadOnlyWithSpareBudgetAndSafeIntent() throws Exception {
+        var model=mock(ModelGateway.class);
+        when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->
+            new ModelGateway.Selection(inv.<List<String>>getArgument(2).getFirst(),"offline","rules",0));
+        for(String goal:List.of("库存和订单","删除库存和订单","库存和审批订单")){
+            var prior=new ArrayList<PlanningLoop.Result>();
+            for(int i=0;i<10;i++){
+                String outcome=i<6?"hit":"";
+                prior.add(new PlanningLoop(model,7).run(goal,1,t->outcome));
+            }
+            for(int limit:List.of(1,2,3)){
+                var plan=new PlanningLoop(model,7,0,50000,true).run(goal,limit,prior,t->"fresh");
+                boolean explore=limit==3 && goal.equals("库存和订单");
+                assertEquals(explore?"orders":"availability",plan.trace().getFirst().action());
+                assertEquals(explore?1:0,plan.trace().stream().filter(t->t.source().equals("history")
+                    && t.observation().contains("orders +0.250")).count());
+            }
+            assertEquals("availability",new PlanningLoop(model,7,0,5000,true)
+                .run(goal,3,prior,t->"fresh").trace().getFirst().action());
+            assertEquals("availability",new PlanningLoop(model,7,0,50000,false)
+                .run(goal,3,prior,t->"fresh").trace().getFirst().action());
+        }
+    }
+
     @Test void sameToolSetPrefersMatchingSubject() throws Exception {
         String goal="办公终端库存和订单";
         var orders=planner(false).run(goal,2,t->t.equals("orders")?"订单":"");

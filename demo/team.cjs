@@ -66,6 +66,16 @@ const root='http://127.0.0.1:15173'
   await row.getByText('停用版本').click()
   await row.getByText('已停用').waitFor()
   console.log('versioned composition passed')
+  if(process.env.TEST_CARRIER==='1'){
+   await button('外部工具 MCP').click()
+   await button('启用连接').click()
+   try{
+    await button('发现工具').click()
+    await button('查询运费').click()
+    await p.getByText(/运费 12 元/).waitFor()
+    console.log('External carrier UI passed')
+   }finally{await button('停用连接').click()}
+  }
   await button('模型与提示词').click()
   await p.locator('.profiles').waitFor()
   assert.equal(await p.locator('.flow [role=alert]:visible').count(),0)

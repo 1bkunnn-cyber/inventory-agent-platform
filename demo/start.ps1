@@ -18,6 +18,9 @@ try {
 . "$PSScriptRoot/env.ps1"
 $ports=[ordered]@{'user-service'=18081;'system-service'=18082;'material-service'=18083;gateway=19999}
 $needed=@($ports.Values)+15173+16379+18765
+$carrierPython=Join-Path $root 'logs/mcp-env/Scripts/python.exe'
+$useCarrier=(!$env:FLOW_MCP_ENDPOINT -and (Test-Path $carrierPython))
+if($useCarrier){$needed+=18779}
 if($Monitor){$needed+=@(19090,13000)}
 if($IndependentReviewer){$needed+=18777}
 foreach($port in $needed){
@@ -49,6 +52,17 @@ function Start-DemoProcess($name,$exe,$parameters,$dir){
 $env:VITE_API_BASE_URL='http://127.0.0.1:19999/api'
 $dbPassword=$env:MMS_DB_PASSWORD
 $env:MMS_DB_PASSWORD=$null
+if($useCarrier){
+    Start-DemoProcess carrier $carrierPython '-B server.py' "$root/ai/carrier"
+    $listening=$false
+    for($i=0;$i -lt 30;$i++){
+        $client=[Net.Sockets.TcpClient]::new()
+        try{$client.Connect('127.0.0.1',18779);$listening=$true}catch{}finally{$client.Dispose()}
+        if($listening){break}
+        Start-Sleep -Milliseconds 500
+    }
+    if(!$listening){throw 'Check carrier.err.log and ai/mcp/requirements.txt'}
+}
 if($LocalModel){
     $modelDir=Join-Path $root 'logs/llm'
     $server=Join-Path $modelDir 'llama-server.exe'
@@ -159,6 +173,7 @@ foreach($name in $ports.Keys){
     $jar=Copy-Item $built.FullName "$logs/$name.jar" -Force -PassThru
     $params='-Xms64m -Xmx320m -XX:ActiveProcessorCount=4 -jar "'+$jar.FullName+'" '+($settings -join ' ')+' --server.port='+$ports[$name]
     if($name -eq 'material-service'){
+        if($useCarrier){$params+=' --FLOW_MCP_ENDPOINT=http://127.0.0.1:18779/mcp'}
         if(!$LocalModel){
             foreach($key in $routeKeys){[Environment]::SetEnvironmentVariable($key,$aiEnvironment[$key])}
         }

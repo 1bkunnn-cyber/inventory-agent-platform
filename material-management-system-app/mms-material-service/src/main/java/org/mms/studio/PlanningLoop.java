@@ -23,6 +23,7 @@ final class PlanningLoop {
     private int calls;
     private long tokens;
     private final long budgetMs;
+    private final boolean exploration;
     private static long elapsed(long start){
         return (System.nanoTime()-start)/1_000_000;
     }
@@ -34,6 +35,10 @@ final class PlanningLoop {
         this(model,actor,0,budgetMs);
     }
     PlanningLoop(ModelGateway model,long actor,long tenantId,long budgetMs){
+        this(model,actor,tenantId,budgetMs,Boolean.getBoolean("mms.planning.explore"));
+    }
+    PlanningLoop(ModelGateway model,long actor,long tenantId,long budgetMs,boolean exploration){
+        this.exploration=exploration;
         this.tenantId=tenantId;
         this.budgetMs=budgetMs;
         this.model=model;
@@ -75,6 +80,10 @@ final class PlanningLoop {
 
     record History(Result plan,long createdMs){}
     private static final long HALF_LIFE_MS=java.time.Duration.ofDays(7).toMillis();
+    // Only simple read requests qualify. Unrecognized intent keeps the baseline ranking.
+    private static final Set<String> EXPLORABLE=Set.of("availability","orders","shortages","rooms");
+    private static final java.util.regex.Pattern READ_QUERY=java.util.regex.Pattern.compile(
+        "(?:请|帮我|查看|查询|核对|检查|统计|库存|订单|缺货|会议室|情况|数量|和|与|及|、|，|[？?\\s])+");
 
     private record Rate(int hits,int total,double weightedHits,double weight){
         static final Rate EMPTY=new Rate(0,0,0,0);
@@ -82,6 +91,7 @@ final class PlanningLoop {
             return new Rate(hits+(hit?1:0),total+1,weightedHits+(hit?w:0),weight+w);
         }
         double score(){return (weightedHits+1)/(weight+2);}
+        double bonus(){return 0.25/Math.sqrt(1+weight);}
         String explain(String tool){
             return String.format(Locale.ROOT,"%s %d/%d（加权 %.3f/%.3f，得分 %.3f，置信度 %.1f%%）",
                 tool,hits,total,weightedHits,weight,score(),100*weight/(weight+2));
@@ -149,8 +159,22 @@ final class PlanningLoop {
                 Function<String,Rate> rate=t->stats.getOrDefault(t,Rate.EMPTY);
                 choices.sort(Comparator.<String,Boolean>comparing(retried::contains)
                     .thenComparing(Comparator.comparingDouble((String t)->rate.apply(t).score()).reversed()));
+                boolean explore=exploration && steps==0 && limit>required.size() && budgetMs-elapsed(start)>=10_000
+                    && EXPLORABLE.containsAll(choices) && READ_QUERY.matcher(goal).matches();
+                String greedy=choices.getFirst();
+                if(explore){
+                    choices.sort(Comparator.comparingDouble((String t)->{
+                        Rate r=rate.apply(t);
+                        return r.score()+r.bonus();
+                    }).reversed());
+                }
                 hint="。同类目标首次取证命中/尝试，按目标相似度和时间衰减（半衰期7天）加权，置信度为历史权重占比，重试置后："+choices.stream()
                     .map(t->rate.apply(t).explain(t)).collect(Collectors.joining("，"));
+                if(explore){
+                    hint+="。上下文 bandit 首步排序，贪心首选 "+greedy+"，建议 "+choices.getFirst()+"，探索加分 "+
+                        choices.stream().map(t->String.format(Locale.ROOT,"%s +%.3f",t,rate.apply(t).bonus()))
+                            .collect(Collectors.joining("，"));
+                }
                 if(limit-steps<required.size()){
                     String best=choices.getFirst();
                     choices.removeIf(t->rate.apply(t).score()<rate.apply(best).score()

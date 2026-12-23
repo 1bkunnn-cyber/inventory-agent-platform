@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS fm_mcp_access (
+ tenant_id BIGINT PRIMARY KEY,
+ enabled TINYINT NOT NULL DEFAULT 0,
+ revision BIGINT NOT NULL DEFAULT 1,
+ failures INT NOT NULL DEFAULT 0,
+ open_until BIGINT NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fm_mcp_audit (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT,
+ tenant_id BIGINT NOT NULL,
+ actor BIGINT NOT NULL,
+ operation VARCHAR(16) NOT NULL,
+ outcome VARCHAR(32) NOT NULL,
+ created_ms BIGINT NOT NULL,
+ INDEX ix_mcp_audit (tenant_id,id)
+) DEFAULT CHARSET=utf8mb4;

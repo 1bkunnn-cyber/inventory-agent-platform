@@ -8,6 +8,21 @@ FlowMind 将资源领用、会议室预约、采购和服务工单放入同一�
 
 [多智能体规划](docs/planning.md) · [分布式工作流](docs/flowmind/workers.md) · [租户知识索引](docs/tenant-rag.md) · [租户库存与迁移](docs/flowmind/v12.md)
 
+## 多租户调度与外部工具
+
+- [团队任务调度](docs/team-runtime.md)按租户轮转领取任务，默认每租户最多 64 个运行中团队。使用 `ops/fair_smoke.py` 在隔离环境复现满载重放与跨租户调度。
+- [外部 MCP](docs/external-mcp.md)在团队工作台由租户管理员启用。独立 Python 服务使用模拟费率，Java 客户端只允许查询运费。Compose 自动部署。Windows 本地启动前执行以下命令可启用示例服务。
+
+```powershell
+python -m venv logs/mcp-env
+logs/mcp-env/Scripts/python.exe -m pip install -r ai/mcp/requirements.txt
+./demo/start.ps1
+```
+
+已有 V14 的 Compose 数据卷需先备份数据库，按顺序在 portfolio 库执行 `demo/V15__fair.sql` 和 `demo/V16__mcp.sql`。本地启动脚本自动迁移。使用 `python ops/external_mcp_smoke.py --base http://127.0.0.1:19999/api` 验证本地授权、发现、报价和审计。
+
+[轻量决策实验](material-management-system-app/docs/planning-feedback.md)可用 `python ai/eval/planning_bandit.py` 复现。探索策略默认关闭。
+
 ## 示范中心库存模块
 
 平台覆盖物资领用、审批出库、库存对账和低库存告警。员工可以通过对话查询库存、查阅操作手册并生成领用草稿。主管可以追查账差、查看流水证据和补货建议。提交申请需要本人确认，审批通过后才扣减库存。

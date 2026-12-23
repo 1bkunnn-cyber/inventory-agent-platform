@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class TeamWorker {
     private final TeamRuntime runtime;
     private final TeamExperts experts;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
     private final Semaphore slots=new Semaphore(4);
 
     @Scheduled(fixedDelayString="${studio.team.poll-ms:250}")
@@ -23,6 +24,7 @@ public class TeamWorker {
                 for(int i=0;i<32;i++){
                     var job=runtime.claim();
                     if(job==null)return;
+                    meters.counter("flowmind.team.claims","kind",job.attempt()==1?"initial":"retry").increment();
                     Thread pulse=Thread.startVirtualThread(()->heartbeat(job));
                     try{execute(job);}
                     finally{pulse.interrupt();}

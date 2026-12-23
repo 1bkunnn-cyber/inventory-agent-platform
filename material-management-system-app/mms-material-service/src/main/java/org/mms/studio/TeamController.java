@@ -19,6 +19,7 @@ public class TeamController {
     private final FlowService flow;
     private final TeamExperts experts;
     private final TeamRuntime runtime;
+    private final TeamQueue queue;
     private final TeamRegistry registry;
     private final JdbcTemplate db;
 
@@ -61,6 +62,18 @@ public class TeamController {
         return registry.disable(t,actor,tool,version);
     }
 
+    @GetMapping("/queue")
+    public Map<String,Number> queue(@PathVariable("tenant") long t){
+        studio.scope(t,user.id());
+        return queue.snapshot(t);
+    }
+
+    @ExceptionHandler(TeamQueue.Full.class)
+    public org.springframework.http.ResponseEntity<Map<String,String>> full(){
+        return org.springframework.http.ResponseEntity.status(TOO_MANY_REQUESTS)
+            .header("Retry-After","1").body(Map.of("code","TEAM_QUEUE_FULL"));
+    }
+
     @PostMapping
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Map<String,Object> start(@PathVariable("tenant") long t,@RequestBody Map<String,Object> body){
@@ -89,6 +102,7 @@ public class TeamController {
             input.put("budgetCents",positive(body,"budgetCents",9007199254740991L));
         }
         String id=UUID.randomUUID().toString(), payload=runtime.encode(input);
+        queue.serialize(t);
         db.update("""
             INSERT INTO fm_team(uid,tenant_id,actor,request_key,visibility,input_json,status,created_ms,deadline)
             VALUES(?,?,?,?,?,?,'RUNNING',?,NOW(6)+INTERVAL 180 SECOND) ON DUPLICATE KEY UPDATE uid=uid
@@ -97,6 +111,7 @@ public class TeamController {
         if(!scope.equals(saved.get("visibility")) || !payload.equals(saved.get("input_json")))
             throw new ResponseStatusException(CONFLICT);
         if(id.equals(saved.get("uid"))){
+            queue.checkInserted(t);
             runtime.add(id,0,Map.of("id","planner","tool","planner","after",List.of()),true);
             runtime.send(id,"user","planner","GOAL",goal);
         }

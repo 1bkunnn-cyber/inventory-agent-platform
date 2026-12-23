@@ -86,6 +86,8 @@ jobs:
           "$RUNNER_TEMP/mcp/bin/python" ops/planning_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ai/eval/planning.py
           "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/fair_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/external_mcp_smoke.py --stop-carrier
           "$RUNNER_TEMP/mcp/bin/python" ops/registry_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/team_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/team_load.py
@@ -102,6 +104,8 @@ jobs:
           python3 ops/smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/studio_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/fair_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/external_mcp_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/registry_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/team_smoke.py --pause-replica
           "$RUNNER_TEMP/mcp/bin/python" ops/worker_smoke.py --pause-replica

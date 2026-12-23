@@ -73,6 +73,22 @@ function cents(s){
 }
 const read=async path=>(await api.get(base+path)).data
 const post=async(path,body)=>(await api.post(base+path,body)).data
+const queue=ref(),mcp=ref(),audit=ref([]),catalog=ref([]),query=ref('华东 3kg'),quote=ref('')
+async function refreshMcp(){
+ mcp.value=await read('/mcp')
+ audit.value=await read('/mcp/audit')
+ if(!mcp.value.enabled){catalog.value=[];quote.value=''}
+}
+async function external(action){
+ quote.value=''
+ if(action!=='call')catalog.value=[]
+ try{
+  const payload=action==='call'?{name:'shipping_quote',arguments:{query:query.value}}:{}
+  const response=await post('/mcp/'+action,payload)
+  if(action==='discover')catalog.value=response.tools
+  if(action==='call')quote.value=response.content.map(c=>c.text).join(' ')
+ }finally{await refreshMcp()}
+}
 let timer,epoch=0,disposed=false
 function stop(){clearTimeout(timer);epoch++}
 onBeforeUnmount(()=>{disposed=true;stop()})
@@ -96,10 +112,12 @@ async function act(fn){
  if(busy.value)return
  stop();busy.value=true;error.value=''
  try{await fn()}catch(e){
-  error.value=e.response?.status===409?'数据已变化，请刷新后再操作':e.isAxiosError?'请求失败，请检查权限或连接后重试':e.message
+  const faults={429:'租户队列已满，请稍后重试。',502:'外部服务返回异常。',503:'服务暂不可用，请稍后重试。',504:'外部服务超时。'}
+  error.value=faults[e.response?.status]||(e.response?.status===409?'数据已变化，请刷新后再操作':e.isAxiosError?'请求失败，请检查权限或连接后重试':e.message)
  }finally{busy.value=false;poll()}
 }
 async function loadRuns(){
+ queue.value=await read('/teams/queue')
  runs.value=await read('/teams')
  run.value=runs.value.find(x=>x.id===run.value?.id)||runs.value[0]
  focus.value=''
@@ -115,6 +133,7 @@ function open(key){
   if(['registry','team'].includes(panel.value))await loadRegistry()
   if(panel.value==='team')await loadRuns()
   if(panel.value==='profiles')await loadProfiles()
+  if(panel.value==='mcp')await refreshMcp()
  })
 }
 let pendingStart
@@ -148,9 +167,29 @@ async function save(revision){
   <button :aria-expanded="panel==='team'" :disabled="busy" @click="open('team')">智能体协作</button>
   <button :aria-expanded="panel==='registry'" :disabled="busy" @click="open('registry')">只读工具库</button>
   <button :aria-expanded="panel==='profiles'" :disabled="busy" @click="open('profiles')">模型与提示词</button>
+  <button :aria-expanded="panel==='mcp'" :disabled="busy" @click="open('mcp')">外部工具 MCP</button>
   <small v-if="busy">正在更新…</small>
  </div>
  <p role="alert" v-if="error">{{error}}</p>
+ <section v-if="panel==='mcp'&&mcp" class="registry">
+  <h3>承运商运费查询</h3>
+  <p>仅将输入的区域和重量发送给配置的服务。请勿填写客户信息。演示报价采用模拟费率。</p>
+  <div class="row">
+   <strong>{{!mcp.configured?'未配置':!mcp.enabled?'已停用':mcp.circuitOpen?'熔断中':'已启用'}}</strong>
+   <span>连续失败 {{mcp.failures}} 次</span>
+   <button :disabled="busy||!mcp.configured" @click="act(()=>external(mcp.enabled?'disable':'enable'))">{{mcp.enabled?'停用连接':'启用连接'}}</button>
+   <button :disabled="busy||!mcp.enabled" @click="act(()=>external('discover'))">发现工具</button>
+   <button :disabled="busy" @click="act(refreshMcp)">更新状态</button>
+  </div>
+  <form v-if="catalog.some(t=>t.name==='shipping_quote')" @submit.prevent="act(()=>external('call'))">
+   <label class="wide">区域及重量<input v-model.trim="query" required maxlength="40" @input="quote=''" placeholder="华东 3kg"></label>
+   <button class="primary" :disabled="busy||!query">查询运费</button>
+  </form>
+  <p role="status" v-if="quote">{{quote}}</p>
+  <details><summary>近期审计记录（{{audit.length}}）</summary>
+   <div class="row version" v-for="a in audit" :key="a.id">{{time(a.created_ms)}} · 用户 #{{a.actor}} · {{a.operation}} · {{a.outcome}}</div>
+  </details>
+ </section>
  <section v-if="panel==='registry'" class="registry">
   <h3>发布组合工具</h3>
   <p>从现有查询中组合。发布同名工具会替换当前版本。流水和审计仅管理员可用。</p>
@@ -172,6 +211,7 @@ async function save(revision){
  </section>
  <template v-if="panel==='team'">
   <h3>{{scenarios[scenario]}}</h3>
+  <p v-if="queue">上次刷新时本租户执行中 {{queue.running}} / {{queue.limit}} 个任务</p>
   <label>业务场景 <select aria-label="业务场景" v-model="scenario" :disabled="busy"><option v-for="(label,id) in scenarios" :key="id" :value="id">{{label}}</option></select></label>
   <label v-if="scenario==='DISCOVERY'"> 组合工具 <select v-model="selected" :disabled="busy" @change="pick">
    <option value="">从目标识别</option>
