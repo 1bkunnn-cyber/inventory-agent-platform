@@ -50,6 +50,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(release.verify(archive)[:3], ("worktree", self.commit, 1))
         with ZipFile(archive) as bundle:
             self.assertEqual(bundle.read("README.md"), b"local edits")
+            entry = bundle.getinfo("README.md")
+            self.assertEqual(entry.create_system, 3)
+            self.assertEqual(entry.external_attr >> 16, 0o100644)
             self.assertEqual(set(bundle.namelist()), {"README.md", release.MANIFEST})
 
     def test_worktree_is_never_ci_release(self):

@@ -1,5 +1,6 @@
 """Build the committed Compose source package or an explicit local snapshot."""
 import argparse
+import stat
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -46,6 +47,14 @@ def build(out, worktree):
                     raise ValueError(f"Unreviewed source {name}")
                 data = raw.read(item)
                 files[name] = sha(data)
+                # Git's ZIP may omit Unix modes. zipfile then defaults to 0600,
+                # which prevents non-root containers reading bind-mounted sources.
+                mode_bits = item.external_attr >> 16
+                if stat.S_IFMT(mode_bits) not in (0, stat.S_IFREG):
+                    raise ValueError(f"Expected regular file {name}")
+                executable = mode_bits & 0o111
+                item.create_system = 3
+                item.external_attr = (0o100755 if executable else 0o100644) << 16
                 bundle.writestr(item, data, ZIP_DEFLATED)
             bundle.writestr(MANIFEST, canonical(mode, commit, files))
         checksum = archive.with_suffix(".zip.sha256")
