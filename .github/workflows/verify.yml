@@ -73,7 +73,10 @@ jobs:
           trial() { docker compose -p flowmind_ci_trial -f compose.yaml -f compose.trial.yaml "$@"; }
           trap 'trial down -v' EXIT
           python3 ops/preflight.py --fresh --project flowmind_ci_trial
-          trial up -d --wait --wait-timeout 180 db
+          if ! trial up -d --wait --wait-timeout 180 db; then
+            trial logs --no-color db | grep -Ei 'running /docker-entrypoint-initdb.d/|error|failed|denied' || true
+            exit 1
+          fi
           trial exec -T db sh -ec 'export MYSQL_PWD="$MYSQL_PASSWORD"; mysql -umms -BN portfolio -e "SELECT (SELECT count(*) FROM users)+(SELECT count(*) FROM flow_member)+(SELECT count(*) FROM flow_tenant)+(SELECT count(*) FROM flow_resource)"' | grep -x 0
       - name: Build and start isolated Compose stack
         run: |
