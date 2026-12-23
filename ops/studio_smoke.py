@@ -66,7 +66,14 @@ assert not call(api+'search?q=绿云机房交接',who=m)
 payload.update(requestKey=key())
 run=call(api+'runs',payload,s)
 url=api+'runs/'+run['id']+'/confirm'
-call(tid+'/members',dict(userId=2,role='MEMBER',org='分部'))
+transfer=dict(userId=2,role='MEMBER',org='分部')
+call(tid+'/members',transfer,m,409)
+ticket,=call(tid+'/documents',who=s)
+assert ticket['id']==ids[0]
+closed=call(f"{tid}/documents/{ticket['id']}/actions",
+            dict(requestId=key(),version=ticket['version'],action='CANCEL'),s)
+assert closed['status']=='CANCELLED'
+call(tid+'/members',transfer)
 assert not call(api+'runs',who=s)
 call(api+'runs',payload,s,403)
 call(url,{},s,403)
