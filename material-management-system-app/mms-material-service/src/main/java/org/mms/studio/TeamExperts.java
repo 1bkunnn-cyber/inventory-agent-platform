@@ -62,6 +62,7 @@ public class TeamExperts {
             case "TICKET_REVIEW" -> "backlog";
             default -> "risk";
         });
+        if(input.containsKey("tool"))return List.of(TeamRegistry.name(input.get("tool")));
         String goal=input.get("goal").toString();
         var targets=new ArrayList<String>();
         if(goal.matches("(?s).*(工单|报修|积压|派单).*"))targets.add("backlog");
@@ -90,7 +91,14 @@ public class TeamExperts {
             return new Ability<>(c.tool(),deps,grants(c.adminOnly()),handler);
         }).toList();
         Plugin<Map<String,Object>> review=()->List.of(new Ability<>("review",List.of(),Set.of(),handler));
-        var runtime=new AgentRuntime<Map<String,Object>>(List.of(business,new TicketPlugin(flow,tenant,actor),review));
+        var plugins=new ArrayList<Plugin<Map<String,Object>>>(List.of(business,new TicketPlugin(flow,tenant,actor),review));
+        if(input.containsKey("tool")){
+            if(!scenario(input).equals("DISCOVERY"))throw new ResponseStatusException(FORBIDDEN);
+            var c=TeamRegistry.capability(input);
+            plugins.add(()->List.of(new Ability<>(c.tool(),c.requires(),grants(c.adminOnly()),
+                (step,evidence)->combine(c.requires(),evidence))));
+        }
+        var runtime=new AgentRuntime<Map<String,Object>>(plugins);
         Set<String> reuse=retry?(ledger?Set.of("consumption","ledger"):Set.of("consumption")):Set.of();
         try{
             return runtime.compile(objectives(input),grants(full),10,reuse,retry?"2":"","review");
@@ -179,11 +187,19 @@ public class TeamExperts {
             Map<String,Object> node,Map<String,Map<String,Object>> results) {
         boolean full=admin(tenant,actor);
         String id=Objects.toString(node.get("id"),"");
-        var plan=compile(tenant,actor,input,full,id.endsWith("2"));
+        var plan=compile(tenant,actor,input,full,scenario(input).equals("PURCHASE") && id.endsWith("2"));
         var step=plan.steps().stream().filter(s->s.id().equals(id) && s.tool().equals(node.get("tool"))
             && s.after().equals(node.get("after"))).findFirst().orElseThrow(()->new ResponseStatusException(FORBIDDEN));
         if(!results.keySet().equals(Set.copyOf(step.after())))throw new ResponseStatusException(FORBIDDEN);
         return plan.execute(step,results,grants(full));
+    }
+
+    private static Map<String,Object> combine(List<String> targets,Map<String,Map<String,Object>> results){
+        var reports=targets.stream().map(results::get).toList();
+        String summary=String.join("；",reports.stream().map(r->r.get("summary").toString()).toList());
+        return Map.of("summary",summary,"reviewRequired",reports.stream().anyMatch(r->
+            Boolean.TRUE.equals(r.get("reviewRequired")) || Boolean.FALSE.equals(r.get("balanced"))),
+            "evidenceIds",List.copyOf(results.keySet()));
     }
 
     private Map<String,Object> run(long tenant,long actor,Map<String,Object> input,String tool,
@@ -197,12 +213,7 @@ public class TeamExperts {
                 case "inbound","consumption" -> documents(tenant,actor,resource,tool.equals("consumption"),full);
                 case "audit" -> Map.of("summary",results.get("ledger").get("summary")+"，"+results.get("consumption").get("summary")+
                     "，"+results.get("inbound").get("summary"),"reviewRequired",!Boolean.TRUE.equals(results.get("ledger").get("balanced")));
-                case "review" -> {
-                    var reports=objectives(input).stream().map(results::get).toList();
-                    String summary=String.join("；",reports.stream().map(r->r.get("summary").toString()).toList());
-                    yield Map.of("summary",summary,"reviewRequired",reports.stream().anyMatch(r->Boolean.TRUE.equals(r.get("reviewRequired"))),
-                        "evidenceIds",List.copyOf(results.keySet()));
-                }
+                case "review" -> combine(objectives(input),results);
                 default -> throw new ResponseStatusException(FORBIDDEN);
             };
         }

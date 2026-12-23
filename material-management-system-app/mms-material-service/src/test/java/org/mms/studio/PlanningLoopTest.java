@@ -13,6 +13,34 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class PlanningLoopTest {
+    @Test void sameToolSetPrefersMatchingSubject() throws Exception {
+        String goal="办公终端库存和订单";
+        var orders=planner(false).run(goal,2,t->t.equals("orders")?"订单":"");
+        String other="会议平板库存和订单";
+        var stock=planner(false).run(other,2,t->t.equals("availability")?"库存":"");
+        var prior=List.of(stock,orders);
+        var first=planner(false).run(goal,1,prior,t->"新数据");
+        var second=planner(false).run(other,1,prior,t->"新数据");
+        assertEquals("orders",first.trace().getFirst().action());
+        assertEquals("availability",second.trace().getFirst().action());
+        assertFalse(first.trace().stream().anyMatch(t->t.observation().contains("会议平板")));
+    }
+
+    @Test void recencyBreaksTieAndExpiredFeedbackRestoresColdStart() throws Exception {
+        String goal="库存和订单";
+        var orders=planner(false).run(goal,2,t->t.equals("orders")?"订单":"");
+        var stock=planner(false).run(goal,2,t->t.equals("availability")?"库存":"");
+        long week=TimeUnit.DAYS.toMillis(7), now=10*week;
+        var prior=List.of(new PlanningLoop.History(stock,now-week),new PlanningLoop.History(orders,now));
+        var warm=planner(false).runWithHistory(goal,1,prior,now,t->"本次");
+        assertEquals("orders",warm.trace().getFirst().action());
+        assertTrue(warm.trace().stream().anyMatch(t->t.source().equals("history")
+            && t.observation().contains("orders 1/2（加权 1.000/1.500，得分 0.571，置信度 42.9%")));
+        var cold=planner(false).runWithHistory(goal,1,prior,now+5*week,t->"本次");
+        assertEquals("availability",cold.trace().getFirst().action());
+        assertFalse(cold.trace().stream().anyMatch(t->t.source().equals("history")));
+    }
+
     @Test void feedbackAblationUnderScarceBudget() throws Exception {
         String goal="库存和订单";
         var seed=planner(false).run(goal,3,t->t.equals("orders")?"可见单据 0 件 {}":"");

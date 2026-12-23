@@ -39,6 +39,33 @@ class TeamExpertsTest {
         return results.get(nodes.getLast().get("id"));
     }
 
+    @Test void customDiscoveryExecutesAndRechecksAdmin(){
+        input.clear();
+        input.putAll(Map.of("goal","组合查询","scenario","DISCOVERY","resourceId",5,"tool","custom_demo2",
+            "version",1,"requires",List.of("inventory","backlog")));
+        var nodes=experts.plan(1,7,input);
+        assertEquals(List.of("inventory","tickets","backlog","custom_demo2","review"),
+            nodes.stream().map(n->n.get("tool")).toList());
+        var review=run(nodes);
+        assertFalse(review.containsKey("draft"));
+        assertEquals(results.get("custom_demo2").get("summary"),review.get("summary"));
+        verifyNoInteractions(model);
+        input.put("requires",List.of("ledger"));
+        input.put("adminOnly",false);
+        var first=experts.plan(1,7,input).getFirst();
+        when(flow.tenants(7)).thenReturn(List.of(Map.of("id",1,"role","MEMBER")));
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            ()->experts.execute(1,7,input,first,Map.of())).getStatusCode().value());
+    }
+
+    @Test void registryRejectsUntrustedInputs(){
+        for(String tool:List.of("inventory","custom_","custom_A","custom_a.b"))
+            assertThrows(ResponseStatusException.class,()->TeamRegistry.name(tool));
+        for(var deps:List.of(List.of(),List.of("risk"),List.of("custom_other"),List.of("inventory","inventory"),
+                List.of("review"),List.of("http://localhost"),List.of(1)))
+            assertThrows(ResponseStatusException.class,()->TeamRegistry.capability(Map.of("tool","custom_ok","requires",deps)));
+    }
+
     @Test @SuppressWarnings("unchecked") void netAndStaleConfirmation() {
         var result=run(experts.plan(1,7,input));
         assertEquals(false,result.get("reviewRequired"));

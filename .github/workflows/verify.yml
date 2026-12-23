@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate paired reviewer fixture and recompute recorded scores
+        run: python3 ai/eval/reviewer_score.py ai/eval/reviewer_1b_recorded.json --output "$RUNNER_TEMP/reviewer-score.json"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -84,6 +86,7 @@ jobs:
           "$RUNNER_TEMP/mcp/bin/python" ops/planning_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ai/eval/planning.py
           "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/registry_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/team_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/team_load.py
           "$RUNNER_TEMP/mcp/bin/python" ops/worker_smoke.py
@@ -99,6 +102,7 @@ jobs:
           python3 ops/smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/studio_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/profile_smoke.py
+          "$RUNNER_TEMP/mcp/bin/python" ops/registry_smoke.py
           "$RUNNER_TEMP/mcp/bin/python" ops/team_smoke.py --pause-replica
           "$RUNNER_TEMP/mcp/bin/python" ops/worker_smoke.py --pause-replica
       - name: Collect failure diagnostics

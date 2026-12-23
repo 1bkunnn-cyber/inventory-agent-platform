@@ -44,6 +44,28 @@ const root='http://127.0.0.1:15173'
    assert.equal(await run.getByText(/确认提交/).count(),0)
    console.log('read only passed',scenario)
   }
+  await button('只读工具库').click()
+  const tool='smoke_'+Date.now()
+  const version='custom_'+tool+'@1'
+  await p.getByLabel('工具标识').fill(tool)
+  await p.getByRole('checkbox',{name:'库存盘点'}).check()
+  await p.getByRole('checkbox',{name:'积压分析'}).check()
+  await button('发布版本').click()
+  const row=p.locator('.registry .version').filter({hasText:version})
+  await row.getByText('使用此版本').click()
+  const [custom]=await Promise.all([
+   p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/teams')),
+   button('启动协作').click()
+  ])
+  assert.ok(custom.ok())
+  assert.equal((await custom.json()).tool,'custom_'+tool)
+  await run.getByText(version,{exact:true}).waitFor()
+  await p.locator('.team-run:is([data-status="COMPLETED"],[data-status="NEEDS_REVIEW"])').waitFor()
+  await button('只读工具库').click()
+  p.once('dialog',dialog=>dialog.accept())
+  await row.getByText('停用版本').click()
+  await row.getByText('已停用').waitFor()
+  console.log('versioned composition passed')
   await button('模型与提示词').click()
   await p.locator('.profiles').waitFor()
   assert.equal(await p.locator('.flow [role=alert]:visible').count(),0)

@@ -11,7 +11,14 @@ parser.add_argument(
     help="Compare aligned and retrieved examples on an independent challenge set",
 )
 parser.add_argument("--compact-only", action="store_true")
+parser.add_argument(
+    "--extended", action="store_true", help="Run the extended 1.7B benchmark"
+)
 args = parser.parse_args()
+if args.extended:
+    if args.compact_only:
+        parser.error("Extended runs compare all three prompts")
+    args.retrieval = True
 if args.compact_only and not args.retrieval:
     parser.error("use --retrieval --compact-only")
 if args.retrieval:
@@ -71,7 +78,9 @@ try:
     cases = json.loads(
         Path(__file__)
         .with_name(
-            "reviewer_challenge.json"
+            "reviewer_extended.json"
+            if args.extended
+            else "reviewer_challenge.json"
             if args.retrieval
             else "reviewer_holdout.json"
             if args.holdout
@@ -160,7 +169,9 @@ try:
             "logs/llm/reviewer-"
             + ("4b" if large else "1b")
             + (
-                "-compact"
+                "-extended"
+                if args.extended
+                else "-compact"
                 if args.compact_only
                 else "-retrieval"
                 if args.retrieval

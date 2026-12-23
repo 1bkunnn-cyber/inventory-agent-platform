@@ -73,14 +73,42 @@ final class PlanningLoop {
         return run(goal,limit,List.of(),specialist);
     }
 
-    private record Rate(int hits,int total){
-        double score(){return (hits+1.0)/(total+2.0);}
+    record History(Result plan,long createdMs){}
+    private static final long HALF_LIFE_MS=java.time.Duration.ofDays(7).toMillis();
+
+    private record Rate(int hits,int total,double weightedHits,double weight){
+        static final Rate EMPTY=new Rate(0,0,0,0);
+        Rate add(boolean hit,double w){
+            return new Rate(hits+(hit?1:0),total+1,weightedHits+(hit?w:0),weight+w);
+        }
+        double score(){return (weightedHits+1)/(weight+2);}
+        String explain(String tool){
+            return String.format(Locale.ROOT,"%s %d/%d（加权 %.3f/%.3f，得分 %.3f，置信度 %.1f%%）",
+                tool,hits,total,weightedHits,weight,score(),100*weight/(weight+2));
+        }
     }
 
-    private static Map<String,Rate> learn(Set<String> targets,List<Result> prior){
+    private static Set<String> grams(String goal){
+        int[] chars=goal.toLowerCase(Locale.ROOT).codePoints().filter(Character::isLetterOrDigit).toArray();
+        var grams=new HashSet<String>();
+        if(chars.length==1)grams.add(new String(chars,0,1));
+        for(int i=1;i<chars.length;i++)grams.add(new String(chars,i-1,2));
+        return grams;
+    }
+
+    private static Map<String,Rate> learn(String goal,Set<String> targets,List<History> prior,long now){
         var stats=new HashMap<String,Rate>();
-        for(var plan:prior){
+        if(targets.isEmpty())return stats;
+        var query=grams(goal);
+        for(var item:prior){
+            var plan=item.plan();
             if(!targets.equals(FactCheck.required(plan.goal())))continue;
+            var other=grams(plan.goal());
+            long overlap=other.stream().filter(query::contains).count();
+            double similarity=(double)overlap/Math.max(1,query.size()+other.size()-overlap);
+            double age=Math.max(0,(double)now-item.createdMs());
+            double weight=similarity*Math.pow(0.5,age/HALF_LIFE_MS);
+            if(weight<0.05)continue;
             var seen=new HashSet<String>();
             int step=0;
             for(var event:plan.trace()){
@@ -89,18 +117,22 @@ final class PlanningLoop {
                 String tool=event.action();
                 if(!seen.add(tool))continue;
                 boolean hit=plan.evidence().stream().anyMatch(e->id.equals(e.id()) && tool.equals(e.tool()));
-                var old=stats.getOrDefault(tool,new Rate(0,0));
-                stats.put(tool,new Rate(old.hits()+(hit?1:0),old.total()+1));
+                stats.put(tool,stats.getOrDefault(tool,Rate.EMPTY).add(hit,weight));
             }
         }
         return stats;
     }
 
     Result run(String goal,int limit,List<Result> prior,Function<String,String> specialist) throws InterruptedException {
+        long now=System.currentTimeMillis();
+        return runWithHistory(goal,limit,prior.stream().map(p->new History(p,now)).toList(),now,specialist);
+    }
+
+    Result runWithHistory(String goal,int limit,List<History> prior,long now,Function<String,String> specialist) throws InterruptedException {
         long start=System.nanoTime();
         var remaining=new ArrayList<>(List.of("policy","availability","orders","shortages","overdue","rooms"));
         var targets=FactCheck.required(goal);
-        var stats=learn(targets,prior);
+        var stats=learn(goal,targets,prior,now);
         var required=new LinkedHashSet<>(targets);
         var facts=new LinkedHashMap<String,String>();
         var retried=new HashSet<String>();
@@ -114,11 +146,11 @@ final class PlanningLoop {
             }
             String hint="";
             if(choices.size()>1 && choices.stream().anyMatch(stats::containsKey)){
-                Function<String,Rate> rate=t->stats.getOrDefault(t,new Rate(0,0));
+                Function<String,Rate> rate=t->stats.getOrDefault(t,Rate.EMPTY);
                 choices.sort(Comparator.<String,Boolean>comparing(retried::contains)
                     .thenComparing(Comparator.comparingDouble((String t)->rate.apply(t).score()).reversed()));
-                hint="。同类目标首次取证命中/尝试，按平滑命中率推荐，重试置后："+choices.stream()
-                    .map(t->t+" "+rate.apply(t).hits()+"/"+rate.apply(t).total()).collect(Collectors.joining("，"));
+                hint="。同类目标首次取证命中/尝试，按目标相似度和时间衰减（半衰期7天）加权，置信度为历史权重占比，重试置后："+choices.stream()
+                    .map(t->rate.apply(t).explain(t)).collect(Collectors.joining("，"));
                 if(limit-steps<required.size()){
                     String best=choices.getFirst();
                     choices.removeIf(t->rate.apply(t).score()<rate.apply(best).score()

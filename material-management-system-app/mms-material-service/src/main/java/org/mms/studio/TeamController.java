@@ -19,6 +19,7 @@ public class TeamController {
     private final FlowService flow;
     private final TeamExperts experts;
     private final TeamRuntime runtime;
+    private final TeamRegistry registry;
     private final JdbcTemplate db;
 
     static long positive(Map<String,Object> data,String key,long max){
@@ -31,7 +32,33 @@ public class TeamController {
     @GetMapping("/capabilities")
     public List<TeamExperts.Capability> capabilities(@PathVariable("tenant") long t){
         studio.scope(t,user.id());
-        return TeamExperts.catalog();
+        var catalog=new ArrayList<>(TeamExperts.catalog());
+        registry.list(t).stream().filter(r->Boolean.TRUE.equals(r.get("active")))
+            .map(TeamRegistry::capability).forEach(catalog::add);
+        return catalog;
+    }
+
+    @GetMapping("/registry")
+    public List<Map<String,Object>> registry(@PathVariable("tenant") long t){
+        studio.scope(t,user.id());
+        return registry.list(t);
+    }
+
+    @PostMapping("/registry")
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public Map<String,Object> publish(@PathVariable("tenant") long t,@RequestBody Map<String,Object> body){
+        long actor=user.id();
+        experts.requireAdmin(t,actor);
+        return registry.publish(t,actor,body);
+    }
+
+    @PostMapping("/registry/{tool}/{version}/disable")
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public Map<String,Object> disable(@PathVariable("tenant") long t,@PathVariable("tool") String tool,
+                                      @PathVariable("version") int version){
+        long actor=user.id();
+        experts.requireAdmin(t,actor);
+        return registry.disable(t,actor,tool,version);
     }
 
     @PostMapping
@@ -46,8 +73,10 @@ public class TeamController {
         input.put("goal",goal.strip());
         String scenario=TeamExperts.scenario(body);
         if(!scenario.equals("PURCHASE"))input.put("scenario",scenario);
-        var objectives=TeamExperts.objectives(input);
-        if(objectives.contains("audit"))experts.requireAdmin(t,actor);
+        if(body.containsKey("requires") || body.containsKey("adminOnly"))throw new ResponseStatusException(BAD_REQUEST);
+        var objectives=body.containsKey("tool") || body.containsKey("version")
+            ? registry.snapshot(t,actor,key,body,input).requires() : TeamExperts.objectives(input);
+        if(objectives.contains("audit") || objectives.contains("ledger"))experts.requireAdmin(t,actor);
         if(!objectives.equals(List.of("backlog"))){
             long resource=positive(body,"resourceId",9007199254740991L);
             input.put("resourceId",resource);

@@ -1,5 +1,5 @@
 <script setup>
-import {computed,ref,watch,onBeforeUnmount} from 'vue'
+import {nextTick,computed,ref,watch,onBeforeUnmount} from 'vue'
 import api from '@/plugins/axios'
 
 const props=defineProps({tenant:Object,resources:Array})
@@ -7,13 +7,44 @@ const base='/flow/studio/'+props.tenant.id
 const scenarios={DISCOVERY:'按目标组合查询',PURCHASE:'采购评估',INVENTORY_AUDIT:'库存审计',TICKET_REVIEW:'工单复核'}
 const scenario=ref('PURCHASE')
 const purchase=computed(()=>scenario.value==='PURCHASE')
-const needsStock=computed(()=>scenario.value!=='TICKET_REVIEW')
+const registry=ref([]),selected=ref(''),toolName=ref(''),requires=ref([])
+const available=['inventory','inbound','consumption','ledger','audit','backlog']
+const identity=r=>r.tool+'@'+r.version
+const custom=computed(()=>scenario.value==='DISCOVERY'&&registry.value.find(r=>r.active&&identity(r)===selected.value))
+const needsStock=computed(()=>custom.value?custom.value.requires.some(x=>x!=='backlog'):scenario.value!=='TICKET_REVIEW')
 const names={tickets:'工单查询',backlog:'积压分析',audit:'账实审计',planner:'任务规划',reviewer:'调查复核',procurement:'采购协作',inventory:'库存盘点',inbound:'在途核查',consumption:'领用分析',policy:'采购制度',ledger:'流水核验',risk:'风险评估',review:'采购复核',user:'发起人',flow:'单据中心'}
 const states={READY:'就绪',BLOCKED:'等待依赖',PENDING:'等待中',RUNNING:'执行中',COMPLETED:'已完成',FAILED:'失败',WAITING_CONFIRMATION:'待确认',NEEDS_REVIEW:'需人工复核',CONFIRMED:'已提交',CANCELLED:'已取消'}
 const stocks=computed(()=>props.resources.filter(r=>r.kind==='STOCK'))
 const resource=ref(),goal=ref('核对可用库存、在途采购与领用记录，结合采购制度评估补货需求。')
 const goals={DISCOVERY:'核查库存、在途、领用和工单积压',PURCHASE:goal.value,INVENTORY_AUDIT:'核对库存、预占和流水是否一致',TICKET_REVIEW:'核查当前可见的工单和积压情况'}
-watch(scenario,value=>goal.value=goals[value])
+watch(scenario,value=>{selected.value='';goal.value=goals[value]})
+function pick(){
+ goal.value=custom.value?'核查'+custom.value.requires.map(t=>names[t]).join('、'):goals.DISCOVERY
+}
+async function loadRegistry(){
+ registry.value=await read('/teams/registry')
+ if(selected.value&&!custom.value){selected.value='';if(scenario.value==='DISCOVERY')pick()}
+}
+async function publish(){
+ await post('/teams/registry',{tool:'custom_'+toolName.value,requires:requires.value})
+ await loadRegistry()
+ toolName.value='';requires.value=[]
+}
+async function disable(r){
+ if(!window.confirm('停用 '+identity(r)+' 后无法再发起该版本的新任务，确认继续？'))return
+ await post('/teams/registry/'+r.tool+'/'+r.version+'/disable',{})
+ await loadRegistry()
+}
+function useVersion(r){
+ act(async()=>{
+  await loadRuns()
+  scenario.value='DISCOVERY'
+  await nextTick()
+  selected.value=identity(r)
+  pick()
+  panel.value='team'
+ })
+}
 const qty=ref(100),price=ref('12.50'),budget=ref('2000.00')
 watch(stocks,list=>{if(!list.some(x=>x.id===resource.value))resource.value=list[0]?.id},{immediate:true})
 const panel=ref(''),busy=ref(false),error=ref(''),runs=ref([]),run=ref(),focus=ref('')
@@ -81,6 +112,7 @@ async function loadProfiles(){
 function open(key){
  act(async()=>{
   panel.value=panel.value===key?'':key
+  if(['registry','team'].includes(panel.value))await loadRegistry()
   if(panel.value==='team')await loadRuns()
   if(panel.value==='profiles')await loadProfiles()
  })
@@ -88,6 +120,7 @@ function open(key){
 let pendingStart
 async function start(){
  const body={scenario:scenario.value,goal:goal.value}
+ if(custom.value)Object.assign(body,{tool:custom.value.tool,version:custom.value.version})
  if(needsStock.value)body.resourceId=resource.value
  if(purchase.value)Object.assign(body,{quantity:qty.value,unitPriceCents:cents(price.value),budgetCents:cents(budget.value)})
  if(body.unitPriceCents>1e9)throw Error('单价不能超过一千万元')
@@ -113,13 +146,38 @@ async function save(revision){
 <section class="team">
  <div class="row">
   <button :aria-expanded="panel==='team'" :disabled="busy" @click="open('team')">智能体协作</button>
+  <button :aria-expanded="panel==='registry'" :disabled="busy" @click="open('registry')">只读工具库</button>
   <button :aria-expanded="panel==='profiles'" :disabled="busy" @click="open('profiles')">模型与提示词</button>
   <small v-if="busy">正在更新…</small>
  </div>
  <p role="alert" v-if="error">{{error}}</p>
+ <section v-if="panel==='registry'" class="registry">
+  <h3>发布组合工具</h3>
+  <p>从现有查询中组合。发布同名工具会替换当前版本。流水和审计仅管理员可用。</p>
+  <form @submit.prevent="act(publish)">
+   <label class="wide">工具标识　custom_<input aria-label="工具标识" v-model.trim="toolName" required pattern="[a-z][a-z0-9_]{0,23}" placeholder="例如 daily_check"></label>
+   <div class="row wide"><label v-for="t in available" :key="t"><input type="checkbox" :value="t" v-model="requires">{{names[t]}}</label></div>
+   <button :disabled="busy||!requires.length" class="primary">发布版本</button>
+  </form>
+  <p v-if="!registry.length&&!busy">还没有发布工具。</p>
+  <div class="row version" v-for="r in registry" :key="identity(r)">
+   <b>{{identity(r)}}</b><span>{{r.requires.map(t=>names[t]).join(' · ')}}</span>
+   <small>{{r.adminOnly?'仅管理员':'按当前权限查询'}}</small>
+   <template v-if="r.active">
+    <button :disabled="busy" @click="useVersion(r)">使用此版本</button>
+    <button :disabled="busy" @click="act(()=>disable(r))">停用版本</button>
+   </template>
+   <small v-else>已停用</small>
+  </div>
+ </section>
  <template v-if="panel==='team'">
   <h3>{{scenarios[scenario]}}</h3>
   <label>业务场景 <select aria-label="业务场景" v-model="scenario" :disabled="busy"><option v-for="(label,id) in scenarios" :key="id" :value="id">{{label}}</option></select></label>
+  <label v-if="scenario==='DISCOVERY'"> 组合工具 <select v-model="selected" :disabled="busy" @change="pick">
+   <option value="">从目标识别</option>
+   <option v-for="r in registry.filter(r=>r.active)" :key="identity(r)" :value="identity(r)">{{identity(r)}}</option>
+  </select></label>
+  <p v-if="custom">按固定版本执行 {{custom.requires.map(t=>names[t]).join('、')}}，目标说明不改变工具范围。</p>
   <small v-if="!purchase">只读分析，不生成采购单</small>
   <form @submit.prevent="act(start)">
    <label class="wide">评估目标<input required maxlength="500" v-model.trim="goal"></label>
@@ -139,7 +197,7 @@ async function save(revision){
   <article v-if="run" class="team-run" :data-status="run.status">
    <div class="row"><strong>{{states[run.status]||run.status}}</strong><span v-if="run.quantity">物资 #{{run.resourceId}} · 目标 {{run.quantity}} · 单价 {{money(run.unitPriceCents)}} · 预算 {{money(run.budgetCents)}}</span>
     <span v-else>{{scenarios[run.scenario]}} · 只读</span><small>{{run.tokens}} tokens　重规划 {{run.replans}} 次</small></div>
-   <p>{{run.goal}}</p>
+   <p><b v-if="run.tool">{{identity(run)}}　</b>{{run.goal}}</p>
    <div class="board">
     <div class="graph">
      <div class="level" v-for="(level,i) in layers" :key="i">
@@ -192,6 +250,10 @@ async function save(revision){
 </section>
 </template>
 <style scoped>
+.registry .version{padding:14px 0;border-top:1px solid #dce5ed}
+.registry input[type=checkbox]{width:auto;margin-right:6px}
+.registry .row label{min-width:0}
+
 .team{background:white;border:1px solid #dce5f1;border-radius:14px;padding:16px;margin:16px 0;color:#203252;overflow-wrap:anywhere}
 .team *{box-sizing:border-box}
 .row,.level{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
