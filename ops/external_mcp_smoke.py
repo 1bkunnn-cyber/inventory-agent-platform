@@ -35,7 +35,8 @@ def call(path, payload=None, token=manager, expected=200):
         json=payload,
         timeout=30,
     )
-    assert r.status_code == expected, (r.status_code, path, r.text[:300])
+    allowed = expected if isinstance(expected, tuple) else (expected,)
+    assert r.status_code in allowed, (r.status_code, path, r.text[:300])
     if expected == 200:
         return r.json()
 
@@ -78,8 +79,10 @@ if args.stop_carrier:
     assert base == "http://127.0.0.1:25173/api"
     subprocess.run(["docker", "compose", "stop", "carrier"], check=True, timeout=45)
     try:
-        for _ in range(3):
-            call(api + "/discover", {}, expected=502)
+        for failures in range(1, 4):
+            # Docker may refuse the connection or drop packets until timeout.
+            call(api + "/discover", {}, expected=(502, 504))
+            assert call(api)["failures"] == failures
         assert call(api)["circuitOpen"]
         call(api + "/discover", {}, expected=503)
     finally:
