@@ -14,6 +14,19 @@ public class TeamWorker {
     private final TeamExperts experts;
     private final io.micrometer.core.instrument.MeterRegistry meters;
     private final Semaphore slots=new Semaphore(4);
+    private final Semaphore cursor=new Semaphore(1,true);
+
+    private TeamRuntime.Job claim(){
+        // The DB cursor is shared. Local contenders would otherwise skip it and go idle.
+        long started=System.nanoTime();
+        cursor.acquireUninterruptibly();
+        try{
+            var job=runtime.claim();
+            meters.timer("flowmind.team.claim.duration","result",job==null?"empty":"claimed")
+                .record(System.nanoTime()-started,java.util.concurrent.TimeUnit.NANOSECONDS);
+            return job;
+        }finally{cursor.release();}
+    }
 
     @Scheduled(fixedDelayString="${studio.team.poll-ms:250}")
     public void poll(){
@@ -22,8 +35,10 @@ public class TeamWorker {
             try{
                 // Drain a bounded burst while work exists. Keep the idle poll rate and slot limit.
                 for(int i=0;i<32;i++){
-                    var job=runtime.claim();
+                    var job=claim();
                     if(job==null)return;
+                    // The claim has committed. Fill one more slot before a slow expert call.
+                    if(i==0)poll();
                     meters.counter("flowmind.team.claims","kind",job.attempt()==1?"initial":"retry").increment();
                     Thread pulse=Thread.startVirtualThread(()->heartbeat(job));
                     try{execute(job);}

@@ -41,8 +41,9 @@ services:
       - ./demo/V14__profiles.sql:/docker-entrypoint-initdb.d/15-profiles.sql:ro
       - ./demo/V15__fair.sql:/docker-entrypoint-initdb.d/16-fair.sql:ro
       - ./demo/V16__mcp.sql:/docker-entrypoint-initdb.d/17-mcp.sql:ro
+      - ./demo/V17__routes.sql:/docker-entrypoint-initdb.d/18-routes.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM fm_mcp_audit LIMIT 1'"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM fm_mcp_route_audit LIMIT 1'"]
       interval: 5s
       retries: 30
   redis:
@@ -117,6 +118,16 @@ services:
       test: ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',18779),2).close()"]
       interval: 5s
       retries: 20
+  warehouse:
+    build: ./ai/carrier
+    command: ["python","-B","warehouse.py"]
+    environment:
+      WAREHOUSE_BIND: 0.0.0.0
+      FLOW_MCP_WAREHOUSE_TOKEN: ${FLOW_MCP_WAREHOUSE_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',18780),2).close()"]
+      interval: 5s
+      retries: 20
   material:
     env_file:
       - path: ./logs/flowmind/models.env
@@ -128,6 +139,9 @@ services:
     environment:
       <<: *app
       SERVER_PORT: "18083"
+      FLOW_MCP_WAREHOUSE_ENDPOINT: ${FLOW_MCP_WAREHOUSE_TOKEN:+http://warehouse:18780/mcp}
+      FLOW_MCP_WAREHOUSE_TOKEN: ${FLOW_MCP_WAREHOUSE_TOKEN:-}
+      FLOW_MCP_ROUTES_JSON: ${FLOW_MCP_ROUTES_JSON:-}
       FLOW_MCP_ENDPOINT: http://carrier:18779/mcp
       MMS_KB_URL: "http://knowledge:18765"
       MMS_AI_USD_PER_MILLION: ${MMS_AI_USD_PER_MILLION:-0}
@@ -140,6 +154,7 @@ services:
       MMS_AI_KEY: ${MMS_AI_KEY:-}
       MMS_AI_SYNTHETIC: ${MMS_AI_SYNTHETIC:-false}
     depends_on:
+      warehouse: {condition: service_healthy}
       carrier: {condition: service_healthy}
       knowledge: {condition: service_healthy}
       db: { condition: service_healthy }

@@ -75,6 +75,14 @@ const root='http://127.0.0.1:15173'
     await p.getByText(/运费 12 元/).waitFor()
     console.log('External carrier UI passed')
    }finally{await button('停用连接').click()}
+   await button('模拟仓库').click()
+   await button('启用连接').click()
+   try{
+    await button('发现工具').click()
+    await button('查询仓库库存').click()
+    await p.getByText(/可用库存 18 件/).waitFor()
+    console.log('External warehouse UI passed')
+   }finally{await button('停用连接').click()}
   }
   await button('模型与提示词').click()
   await p.locator('.profiles').waitFor()

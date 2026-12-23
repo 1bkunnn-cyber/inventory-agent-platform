@@ -13,9 +13,9 @@ def migrate():
     query((ROOT/'V4__events.sql').read_text(encoding='utf8'))
     query((ROOT/'V5__requests.sql').read_text(encoding='utf8'))
     query((ROOT/'V6__agent.sql').read_text(encoding='utf8'))
-    for script in ('V7__flow.sql','V8__harness.sql','V9__studio.sql','V10__workers.sql','V11__ledger.sql','V12__planning.sql','V13__team.sql','V14__profiles.sql','V15__fair.sql','V16__mcp.sql'):
+    for script in ('V7__flow.sql','V8__harness.sql','V9__studio.sql','V10__workers.sql','V11__ledger.sql','V12__planning.sql','V13__team.sql','V14__profiles.sql','V15__fair.sql','V16__mcp.sql','V17__routes.sql'):
         query((ROOT/script).read_text(encoding='utf8'))
-    print('V16 ready:', DB)
+    print('V17 ready:', DB)
 
 if __name__=='__main__':
     migrate()

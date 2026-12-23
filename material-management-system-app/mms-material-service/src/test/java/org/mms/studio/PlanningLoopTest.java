@@ -91,7 +91,28 @@ class PlanningLoopTest {
             String action=reject && options.contains("escalate")?"escalate":options.getFirst();
             return new ModelGateway.Selection(action,"openai","test",5);
         });
-        return new PlanningLoop(model,7);
+        return new PlanningLoop(model,7,0,50000,false,false);
+    }
+
+    @Test void lightweightPreservesVerificationAndSavesSelections() throws Exception {
+        var model=mock(ModelGateway.class);
+        when(model.choose(eq(7L),anyString(),anyList())).thenAnswer(inv->
+            new ModelGateway.Selection(inv.<List<String>>getArgument(2).getFirst(),"openai","test",5));
+        for(String goal:List.of("库存","库存和订单")){
+            java.util.function.Function<String,String> read=t->t.equals("orders")?"可见单据 0 件 {}":STOCK;
+            var baseline=new PlanningLoop(model,7,0,50000,false,false).run(goal,4,read);
+            var light=new PlanningLoop(model,7,0,50000,false,true).run(goal,4,read);
+            assertEquals(baseline.evidence(),light.evidence());
+            assertEquals("approved",light.status());
+            assertEquals(baseline.modelCalls()-2,light.modelCalls());
+            assertEquals(baseline.tokens()-10,light.tokens());
+            assertEquals("openai",light.trace().getLast().source());
+            assertEquals("reviewer",light.trace().getLast().agent());
+        }
+        var missing=new PlanningLoop(model,7,0,50000,false,true).run("年假制度",3,t->"");
+        assertEquals("needs_review",missing.status());
+        assertEquals(0,missing.modelCalls());
+        assertEquals(2,missing.steps());
     }
 
     @Test void rejectionRequiresStableSecondRead() throws Exception {
@@ -126,7 +147,7 @@ class PlanningLoopTest {
             assertTrue(inv.<List<String>>getArgument(2).contains(next));
             return new ModelGateway.Selection(next,"openai","test",5);
         });
-        var result=new PlanningLoop(model,7).run("库存",5,t->"zero");
+        var result=new PlanningLoop(model,7,0,50000,false,false).run("库存",5,t->"zero");
         assertEquals(2,result.steps());
         assertEquals(3,result.modelCalls());
         assertEquals("guard",result.trace().getLast().source());
@@ -162,8 +183,9 @@ class PlanningLoopTest {
             var other=pool.submit(()->api.plan(1,req));
             assertEquals(first.get(),other.get());
             assertEquals(first.get(),api.history(1).getFirst());
-            assertEquals("model-b",api.history(1).getFirst().trace().getFirst().model());
-            assertEquals(3,api.history(1).getFirst().trace().getFirst().promptRevision());
+            var selection=api.history(1).getFirst().trace().stream().filter(t->t.source().equals("openai")).findFirst().orElseThrow();
+            assertEquals("model-b",selection.model());
+            assertEquals(3,selection.promptRevision());
         }
         verify(flow,times(1)).resources(7,1);
         db.update("insert into fm_definition values(1,'kb','doc',1)");

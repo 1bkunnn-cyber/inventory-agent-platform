@@ -42,7 +42,8 @@ assert a == b == call(api+"plans")[0]
 assert 2 <= a["steps"] <= 4 and a["trace"][-1]["agent"] == "reviewer"
 assert a["evidence"] and a["modelCalls"] <= a["steps"]+2
 if args.require_model:
-    assert a["mode"] == "openai" and a["modelCalls"] >= 3
+    assert a["mode"] == "openai" and a["modelCalls"] >= 1
+    assert any(step["agent"] == "reviewer" and step["source"] == "openai" for step in a["trace"])
 call(api+"plan", dict(body, goal="另一个目标"), status=409)
 small = call(api+"plan", dict(body, maxSteps=1, requestKey=uuid4().hex))
 assert not any(step["source"] == "history" for step in a["trace"])

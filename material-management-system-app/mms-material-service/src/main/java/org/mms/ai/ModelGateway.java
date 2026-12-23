@@ -98,10 +98,14 @@ public class ModelGateway {
         return new Selection(selected.choice(),selected.mode(),selected.model(),selected.tokens(),profile.revision());
     }
 
-    private Selection chooseWith(long actorId,String question,List<String> choices,List<Provider> routes,String instruction) throws InterruptedException {
+    public static void validateQuestion(String question) {
         if(question==null || question.isBlank() || question.length()>4000 ||
                 question.matches("(?is).*(bearer\\s+|eyJ[\\w-]+\\.|sk-[\\w-]{10,}).*"))
             throw new IllegalArgumentException("无效问题或疑似凭据");
+    }
+
+    private Selection chooseWith(long actorId,String question,List<String> choices,List<Provider> routes,String instruction) throws InterruptedException {
+        validateQuestion(question);
         if(choices.isEmpty() || choices.size()>32 || actorId<=0) throw new IllegalArgumentException();
         var candidates=choices.stream().distinct().map(c->new Call(c,Map.of())).toList();
         var specs=choices.stream().distinct().map(c->new Spec(c,c,Map.of(),false)).toList();

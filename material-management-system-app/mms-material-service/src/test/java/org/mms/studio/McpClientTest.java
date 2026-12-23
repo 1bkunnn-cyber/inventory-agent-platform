@@ -6,6 +6,7 @@ import java.net.InetSocketAddress;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.*;
+import org.springframework.mock.env.MockEnvironment;
 import org.mms.security.CurrentUser;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,7 +19,7 @@ class McpClientTest {
         var user = mock(CurrentUser.class);
         when(user.id()).thenReturn(10L);
         var experts = mock(TeamExperts.class);
-        var client = mock(McpClient.class);
+        var client = new McpClient(new ObjectMapper(),new MockEnvironment());
         var api = new McpController(user,experts,client,mock(JdbcTemplate.class));
         assertEquals(FORBIDDEN,assertThrows(ResponseStatusException.class,
             () -> api.call(5,Map.of("name","internal_status"))).getStatusCode());
@@ -27,7 +28,22 @@ class McpClientTest {
         assertEquals(FORBIDDEN,assertThrows(ResponseStatusException.class,
             () -> api.discover(5)).getStatusCode());
         verify(experts,times(3)).requireAdmin(5,10);
-        verifyNoInteractions(client);
+    }
+
+    @Test void registersExtraToolsAndRejectsAmbiguousRouting() {
+        var env = new MockEnvironment().withProperty("FLOW_MCP_ROUTES_JSON","""
+            [{"service":"tracking","tools":["lookup","eta"],"endpoint":"https://example.org/mcp","token":"secret"}]
+            """);
+        var client = new McpClient(new ObjectMapper(),env);
+        assertSame(client.service("tracking"),client.forTool("lookup"));
+        assertSame(client.forTool("eta"),client.forTool("lookup"));
+        assertSame(client.service("warehouse"),client.forTool("stock_lookup"));
+        assertEquals(FORBIDDEN,assertThrows(ResponseStatusException.class,
+            () -> client.execute(client.service("tracking"),"stock_lookup","x")).getStatusCode());
+        env.setProperty("FLOW_MCP_ROUTES_JSON","""
+            [{"service":"other","tools":["stock_lookup"],"endpoint":"https://example.org/mcp"}]
+            """);
+        assertThrows(IllegalArgumentException.class,() -> new McpClient(new ObjectMapper(),env));
     }
 
     @Test void negotiatesSessionAndRejectsChangedReadOnlyHint() throws Exception {
@@ -36,6 +52,12 @@ class McpClientTest {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/mcp",exchange -> {
             try (exchange) {
+                boolean warehouse = exchange.getRequestURI().getPath().endsWith("/warehouse");
+                String auth = warehouse ? "Bearer warehouse-key" : "Bearer carrier-key";
+                if (!auth.equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                    exchange.sendResponseHeaders(401,-1);
+                    return;
+                }
                 var body = json.readTree(exchange.getRequestBody());
                 var method = body.path("method").asText();
                 methods.add(method);
@@ -52,7 +74,7 @@ class McpClientTest {
                 Object result = switch(method) {
                     case "initialize" -> Map.of("protocolVersion","2025-06-18","capabilities",Map.of("tools",Map.of()));
                     case "tools/list" -> Map.of("tools",List.of(Map.of("name","internal_status"),
-                        Map.of("name","shipping_quote","annotations",Map.of("readOnlyHint",methods.size()<10),
+                        Map.of("name",warehouse?"stock_lookup":"shipping_quote","annotations",Map.of("readOnlyHint",warehouse || methods.size()<10),
                         "inputSchema",Map.of("type","object","properties",Map.of("query",Map.of("type","string"))))));
                     case "tools/call" -> Map.of("content",List.of(Map.of("type","text",
                         "text",body.at("/params/arguments/query").textValue())));
@@ -66,12 +88,18 @@ class McpClientTest {
         });
         server.start();
         try {
-            var client = new McpClient(json,"http://127.0.0.1:"+server.getAddress().getPort()+"/mcp");
-            assertEquals(1,((List<?>)client.execute(null).get("tools")).size());
-            assertEquals(List.of(Map.of("type","text","text","hello")),client.execute("hello").get("content"));
+            String url = "http://127.0.0.1:"+server.getAddress().getPort()+"/mcp";
+            var client = new McpClient(json,new MockEnvironment()
+                .withProperty("FLOW_MCP_ENDPOINT",url).withProperty("FLOW_MCP_TOKEN","carrier-key")
+                .withProperty("FLOW_MCP_WAREHOUSE_ENDPOINT",url+"/warehouse")
+                .withProperty("FLOW_MCP_WAREHOUSE_TOKEN","warehouse-key"));
+            var carrier = client.service("carrier");
+            assertEquals(1,((List<?>)client.execute(carrier,null,null).get("tools")).size());
+            assertEquals(List.of(Map.of("type","text","text","hello")),client.execute(carrier,McpClient.TOOL,"hello").get("content"));
             assertEquals(BAD_GATEWAY,assertThrows(ResponseStatusException.class,
-                () -> client.execute("blocked")).getStatusCode());
+                () -> client.execute(carrier,McpClient.TOOL,"blocked")).getStatusCode());
             assertEquals(1,Collections.frequency(methods,"tools/call"));
+            assertEquals(false,client.execute(client.forTool("stock_lookup"),"stock_lookup","x").get("isError"));
         } finally {
             server.stop(0);
         }

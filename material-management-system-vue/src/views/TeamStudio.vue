@@ -74,8 +74,20 @@ function cents(s){
 const read=async path=>(await api.get(base+path)).data
 const post=async(path,body)=>(await api.post(base+path,body)).data
 const queue=ref(),mcp=ref(),audit=ref([]),catalog=ref([]),query=ref('华东 3kg'),quote=ref('')
+const services=ref([]),route=ref('carrier')
+const warehouse=computed(()=>route.value==='warehouse')
+const tool=ref('shipping_quote')
+function switchRoute(service){
+ route.value=service
+ mcp.value=services.value.find(s=>s.service===service)
+ query.value=warehouse.value?'CAM-01':service==='carrier'?'华东 3kg':''
+ tool.value=mcp.value.tools[0]
+ catalog.value=[]
+ quote.value=''
+}
 async function refreshMcp(){
- mcp.value=await read('/mcp')
+ services.value=await read('/mcp/services')
+ mcp.value=services.value.find(s=>s.service===route.value)
  audit.value=await read('/mcp/audit')
  if(!mcp.value.enabled){catalog.value=[];quote.value=''}
 }
@@ -83,9 +95,9 @@ async function external(action){
  quote.value=''
  if(action!=='call')catalog.value=[]
  try{
-  const payload=action==='call'?{name:'shipping_quote',arguments:{query:query.value}}:{}
-  const response=await post('/mcp/'+action,payload)
-  if(action==='discover')catalog.value=response.tools
+  const payload=action==='call'?{name:tool.value,arguments:{query:query.value}}:{}
+  const response=await post(action==='call'?'/mcp/call':'/mcp/services/'+route.value+'/'+action,payload)
+  if(action==='discover'){catalog.value=response.tools;tool.value=response.tools[0]?.name}
   if(action==='call')quote.value=response.content.map(c=>c.text).join(' ')
  }finally{await refreshMcp()}
 }
@@ -172,8 +184,11 @@ async function save(revision){
  </div>
  <p role="alert" v-if="error">{{error}}</p>
  <section v-if="panel==='mcp'&&mcp" class="registry">
-  <h3>承运商运费查询</h3>
-  <p>仅将输入的区域和重量发送给配置的服务。请勿填写客户信息。演示报价采用模拟费率。</p>
+  <h3>外部工具连接</h3>
+  <div class="row">
+   <button v-for="s in services" :key="s.service" :aria-pressed="route===s.service" :disabled="busy||route===s.service" @click="switchRoute(s.service)">{{s.service==='warehouse'?'模拟仓库':s.service==='carrier'?'承运商':s.service}}</button>
+  </div>
+  <p>仅发送当前查询内容，请勿填写客户信息。库存和运费均为模拟数据。</p>
   <div class="row">
    <strong>{{!mcp.configured?'未配置':!mcp.enabled?'已停用':mcp.circuitOpen?'熔断中':'已启用'}}</strong>
    <span>连续失败 {{mcp.failures}} 次</span>
@@ -181,13 +196,14 @@ async function save(revision){
    <button :disabled="busy||!mcp.enabled" @click="act(()=>external('discover'))">发现工具</button>
    <button :disabled="busy" @click="act(refreshMcp)">更新状态</button>
   </div>
-  <form v-if="catalog.some(t=>t.name==='shipping_quote')" @submit.prevent="act(()=>external('call'))">
-   <label class="wide">区域及重量<input v-model.trim="query" required maxlength="40" @input="quote=''" placeholder="华东 3kg"></label>
-   <button class="primary" :disabled="busy||!query">查询运费</button>
+  <form v-if="catalog.some(t=>t.name===tool)" @submit.prevent="act(()=>external('call'))">
+   <label v-if="catalog.length>1">选择工具<select v-model="tool" @change="query='';quote=''"><option v-for="t in catalog" :key="t.name" :value="t.name">{{t.name}}</option></select></label>
+   <label class="wide">{{route==='carrier'||warehouse?warehouse?'商品 SKU':'区域及重量':tool}}<input v-model.trim="query" required maxlength="40" @input="quote=''" :placeholder="warehouse?'CAM-01':route==='carrier'?'华东 3kg':'查询内容'"></label>
+   <button class="primary" :disabled="busy||!query">{{warehouse?'查询仓库库存':route==='carrier'?'查询运费':'执行查询'}}</button>
   </form>
   <p role="status" v-if="quote">{{quote}}</p>
   <details><summary>近期审计记录（{{audit.length}}）</summary>
-   <div class="row version" v-for="a in audit" :key="a.id">{{time(a.created_ms)}} · 用户 #{{a.actor}} · {{a.operation}} · {{a.outcome}}</div>
+   <div class="row version" v-for="a in audit" :key="a.id">{{time(a.created_ms)}} · {{a.service}} · 用户 #{{a.actor}} · {{a.operation}} · {{a.outcome}}</div>
   </details>
  </section>
  <section v-if="panel==='registry'" class="registry">

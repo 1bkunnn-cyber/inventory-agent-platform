@@ -4,12 +4,13 @@ import json
 import uuid
 from urllib.parse import urlsplit
 import requests
-from plan_quality import CASES, score
+from plan_quality import CASES, ACTIVE_CASES, score
 from copy import deepcopy
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--base',default='http://127.0.0.1:25173/api')
 parser.add_argument('--output')
+parser.add_argument('--baseline',help='Previous --output from the same suite with lightweight=false')
 parser.add_argument('--require-model',action='store_true')
 args = parser.parse_args()
 assert urlsplit(args.base).hostname in ('127.0.0.1','localhost')
@@ -29,6 +30,13 @@ call(root+'documents',dict(title='采集卡领用制度',body='采集卡领用�
 results = {}
 passed=approved=used=tokens=covered=0
 for goal,required,limit,_ in CASES:
+    if goal==ACTIVE_CASES[0][0]:
+        assert call(f'flow/{tenant}/documents')==[]
+        item=call(f'flow/{tenant}/resources',dict(name='转接头',kind='STOCK',total=5))
+        call(f'flow/{tenant}/documents',dict(type='STOCK',title='转接头领用',resourceId=item['id'],
+             quantity=2,requestId=uuid.uuid4().hex,note='规划评测预占'))
+        pending=call(f'flow/{tenant}/documents')
+        assert len(pending)==1 and pending[0]['status']=='PENDING'
     task=dict(goal=goal,maxSteps=limit,requestKey=uuid.uuid4().hex)
     result=call(root+'plan',task)
     assert call(root+'plan',task)==result
@@ -60,12 +68,39 @@ for goal,required,limit,_ in CASES:
     covered+=int(sufficient)
     approved+=int(result['status']=='approved')
     if args.require_model:
-        assert result['mode']=='openai',result['mode']
+        # A deterministic rejection can have no inference at all.
+        if result['modelCalls']==0:
+            assert result['status']=='needs_review' and result['mode']=='offline'
+            assert any(s['source']=='rule' for s in trace)
+        else:
+            assert result['mode']=='openai',result['mode']
+        if result['status']=='approved':
+            assert any(s['agent']=='reviewer' and s['source']=='openai' for s in trace)
     used+=result['modelCalls']
     tokens+=result['tokens']
     passed+=1
-assert call(f'flow/{tenant}/documents')==[]
+assert call(f'flow/{tenant}/documents')==pending
 quality=score(results)
+def costs(rows):
+    totals={k:sum(r[k] for r in rows.values()) for k in ('modelCalls','tokens','durationMs','steps')}
+    totals['gatewaySelections']=sum(s['source'] in ('openai','offline','fallback')
+                                    for r in rows.values() for s in r['trace'])
+    return totals
+
+quality['costs']=costs(results)
+if args.baseline:
+    with open(args.baseline,encoding='utf8') as source:
+        base=json.load(source)['results']
+    before=score(base)
+    assert not any(s['source']=='rule' for r in base.values() for s in r['trace'])
+    assert any(s['source']=='rule' for r in results.values() for s in r['trace'])
+    assert bool(costs(base)['modelCalls'])==bool(used), 'model modes differ'
+    delta={k:v-quality['costs'][k] for k,v in costs(base).items()}
+    lost=[g for g in base if base[g]['status']=='approved' and results[g]['status']!='approved']
+    quality['comparison']=dict(baseline=costs(base),saved=delta,lostApprovals=lost,
+                               baselineCorrect=before['correctApprovals'])
+    quality['passed'] &= (before['passed'] and not lost and delta['gatewaySelections']>0
+                          and (not used or delta['modelCalls']>0))
 if args.output:
     with open(args.output,'w',encoding='utf8') as output:
         json.dump(dict(quality=quality,results=results),output,ensure_ascii=False,indent=2)

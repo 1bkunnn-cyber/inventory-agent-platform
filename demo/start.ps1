@@ -2,7 +2,7 @@ param([switch]$SkipBuild,[switch]$Verify,[switch]$Monitor,[int]$MaterialQps=800,
 if($IndependentReviewer -and !$LocalModel){throw "IndependentReviewer requires LocalModel"}
 # Keep model credentials out of build tools, web processes and unrelated services.
 $aiEnvironment=@{}
-foreach($key in 'MMS_AI_URL','MMS_AI_MODEL','MMS_AI_SYNTHETIC','MMS_AI_BACKUP_URL','MMS_AI_BACKUP_MODEL','MMS_AI_BACKUP_KEY','MMS_AI_KEY','MMS_LOCAL_AI_KEY','LLAMA_API_KEY'){
+foreach($key in 'FLOW_MCP_ROUTES_JSON','FLOW_MCP_WAREHOUSE_TOKEN','FLOW_MCP_TOKEN','MMS_AI_URL','MMS_AI_MODEL','MMS_AI_SYNTHETIC','MMS_AI_BACKUP_URL','MMS_AI_BACKUP_MODEL','MMS_AI_BACKUP_KEY','MMS_AI_KEY','MMS_LOCAL_AI_KEY','LLAMA_API_KEY'){
     $aiEnvironment[$key]=[Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key,$null)
 }
@@ -21,6 +21,8 @@ $needed=@($ports.Values)+15173+16379+18765
 $carrierPython=Join-Path $root 'logs/mcp-env/Scripts/python.exe'
 $useCarrier=(!$env:FLOW_MCP_ENDPOINT -and (Test-Path $carrierPython))
 if($useCarrier){$needed+=18779}
+$useWarehouse=(!$env:FLOW_MCP_WAREHOUSE_ENDPOINT -and (Test-Path $carrierPython))
+if($useWarehouse){$needed+=18780;$warehouseKey=[guid]::NewGuid().ToString('N')}
 if($Monitor){$needed+=@(19090,13000)}
 if($IndependentReviewer){$needed+=18777}
 foreach($port in $needed){
@@ -62,6 +64,11 @@ if($useCarrier){
         Start-Sleep -Milliseconds 500
     }
     if(!$listening){throw 'Check carrier.err.log and ai/mcp/requirements.txt'}
+}
+if($useWarehouse){
+    $env:FLOW_MCP_WAREHOUSE_TOKEN=$warehouseKey
+    try {Start-DemoProcess warehouse $carrierPython '-B warehouse.py' "$root/ai/carrier"}
+    finally {$env:FLOW_MCP_WAREHOUSE_TOKEN=$null}
 }
 if($LocalModel){
     $modelDir=Join-Path $root 'logs/llm'
@@ -173,6 +180,13 @@ foreach($name in $ports.Keys){
     $jar=Copy-Item $built.FullName "$logs/$name.jar" -Force -PassThru
     $params='-Xms64m -Xmx320m -XX:ActiveProcessorCount=4 -jar "'+$jar.FullName+'" '+($settings -join ' ')+' --server.port='+$ports[$name]
     if($name -eq 'material-service'){
+        $env:FLOW_MCP_ROUTES_JSON=$aiEnvironment['FLOW_MCP_ROUTES_JSON']
+        $env:FLOW_MCP_TOKEN=$aiEnvironment['FLOW_MCP_TOKEN']
+        $env:FLOW_MCP_WAREHOUSE_TOKEN=$aiEnvironment['FLOW_MCP_WAREHOUSE_TOKEN']
+        if($useWarehouse){
+            $env:FLOW_MCP_WAREHOUSE_TOKEN=$warehouseKey
+            $params+=' --FLOW_MCP_WAREHOUSE_ENDPOINT=http://127.0.0.1:18780/mcp'
+        }
         if($useCarrier){$params+=' --FLOW_MCP_ENDPOINT=http://127.0.0.1:18779/mcp'}
         if(!$LocalModel){
             foreach($key in $routeKeys){[Environment]::SetEnvironmentVariable($key,$aiEnvironment[$key])}

@@ -24,6 +24,7 @@ final class PlanningLoop {
     private long tokens;
     private final long budgetMs;
     private final boolean exploration;
+    private final boolean lightweight;
     private static long elapsed(long start){
         return (System.nanoTime()-start)/1_000_000;
     }
@@ -38,6 +39,11 @@ final class PlanningLoop {
         this(model,actor,tenantId,budgetMs,Boolean.getBoolean("mms.planning.explore"));
     }
     PlanningLoop(ModelGateway model,long actor,long tenantId,long budgetMs,boolean exploration){
+        this(model,actor,tenantId,budgetMs,exploration,
+            Boolean.parseBoolean(System.getProperty("mms.planning.lightweight","true")));
+    }
+    PlanningLoop(ModelGateway model,long actor,long tenantId,long budgetMs,boolean exploration,boolean lightweight){
+        this.lightweight=lightweight;
         this.exploration=exploration;
         this.tenantId=tenantId;
         this.budgetMs=budgetMs;
@@ -139,6 +145,7 @@ final class PlanningLoop {
     }
 
     Result runWithHistory(String goal,int limit,List<History> prior,long now,Function<String,String> specialist) throws InterruptedException {
+        ModelGateway.validateQuestion(goal);
         long start=System.nanoTime();
         var remaining=new ArrayList<>(List.of("policy","availability","orders","shortages","overdue","rooms"));
         var targets=FactCheck.required(goal);
@@ -183,7 +190,16 @@ final class PlanningLoop {
                 }
             }
             if(required.isEmpty() && !evidence.isEmpty())choices.add(0,"finish");
-            String tool=decide("planner",context(goal)+"。选择下一项调查，证据充分选 finish。尚缺 "+required+hint,choices);
+            String tool;
+            if(lightweight && !required.isEmpty() && choices.size()==1){
+                tool=choices.getFirst();
+                trace.add(new Trace("planner",tool,tool,"rule",0,0));
+            }else if(lightweight && required.isEmpty() && !targets.isEmpty() && FactCheck.verify(goal,facts).equals("ok")){
+                tool="finish";
+                trace.add(new Trace("planner",tool,"必查项齐全，进入复核","rule",0,0));
+            }else{
+                tool=decide("planner",context(goal)+"。选择下一项调查，证据充分选 finish。尚缺 "+required+hint,choices);
+            }
             if(!hint.isEmpty())trace.add(new Trace("planner","rank",hint.substring(1),"history",0,0));
             if(elapsed(start)>=budgetMs)break;
             if(tool.equals("finish")){stop="finish";break;}

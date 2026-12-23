@@ -45,7 +45,7 @@ jobs:
           cache-dependency-path: material-management-system-vue/package-lock.json
       - name: Prepare disposable environment
         run: |
-          for key in MMS_DB_PASSWORD MMS_KB_PASSWORD JWT_SECRET GRAFANA_PASSWORD; do
+          for key in MMS_DB_PASSWORD MMS_KB_PASSWORD JWT_SECRET GRAFANA_PASSWORD FLOW_MCP_WAREHOUSE_TOKEN; do
             value=$(openssl rand -hex 32)
             echo "::add-mask::$value"
             echo "$key=$value" >> "$GITHUB_ENV"

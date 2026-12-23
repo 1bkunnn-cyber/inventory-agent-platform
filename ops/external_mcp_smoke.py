@@ -75,6 +75,28 @@ quote()
 audit = call(api + "/audit")
 assert any(r["operation"] == "CALL" and r["outcome"] == "OK" for r in audit)
 assert "3kg" not in str(audit) and call(other + "/audit") == []
+routes = {r["service"]: r for r in call(api + "/services")}
+assert routes["carrier"]["enabled"] and not routes["warehouse"]["enabled"]
+assert routes["warehouse"]["configured"]
+assert "http" not in str(routes) and "token" not in str(routes).lower()
+warehouse = api + "/services/warehouse"
+stock = dict(name="stock_lookup", arguments=dict(query="CAM-01"))
+call(api + "/call", stock, expected=403)
+call(warehouse + "/enable", {}, staff, 403)
+assert call(warehouse + "/enable", {})["enabled"]
+assert [t["name"] for t in call(warehouse + "/discover", {})["tools"]] == ["stock_lookup"]
+call(other + "/call", stock, expected=403)
+
+
+def lookup():
+    data = call(api + "/call", stock)
+    assert "18 件" in data["content"][0]["text"], data
+
+
+lookup()
+events = call(api + "/audit")
+assert any(e["operation"] == "CALL" and e["service"] == "warehouse" for e in events)
+assert "CAM-01" not in str(events)
 if args.stop_carrier:
     assert base == "http://127.0.0.1:25173/api"
     subprocess.run(["docker", "compose", "stop", "carrier"], check=True, timeout=45)
@@ -85,6 +107,8 @@ if args.stop_carrier:
             assert call(api)["failures"] == failures
         assert call(api)["circuitOpen"]
         call(api + "/discover", {}, expected=503)
+        lookup()
+        assert call(api)["circuitOpen"]
     finally:
         subprocess.run(
             ["docker", "compose", "up", "-d", "--no-build", "--wait", "carrier"],
@@ -97,4 +121,8 @@ if args.stop_carrier:
     print("MCP outage, open circuit and recovery passed")
 assert not call(api + "/disable", {})["enabled"]
 call(api + "/call", payload, expected=403)
+lookup()
+assert not call(warehouse + "/disable", {})["enabled"]
+call(api + "/call", stock, expected=403)
+print("Warehouse credential, routing and independent access passed")
 print("External MCP approval, discovery, isolation, quote and audit passed")
