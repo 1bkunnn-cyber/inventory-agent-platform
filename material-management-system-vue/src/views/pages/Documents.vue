@@ -15,7 +15,11 @@ const label=apply?'申请':inbound?'入库单':'出库单'
 const stock=ref([]),query=ref(''),filter=ref(''),busy=ref(false)
 const form=ref({}),dialog=ref(false),review=ref(false)
 const own=row=>(apply?row.applicantId:row.operatorId)===user.id
-const {records:visible,current,total,refresh:load,loading,error}=usePage(endpoint,()=>({keyword:query.value,status:filter.value}))
+const documentId=/^[1-9]\d{0,18}$/.test(String(route.query.documentId))?String(route.query.documentId):null
+const drill=!apply&&!inbound&&!documentId&&route.query.issueDay ? {
+ issueDay:route.query.issueDay,asOf:route.query.asOf,warehouseId:route.query.warehouseId,keyword:route.query.keyword
+}:null
+const {records:visible,current,total,refresh:load,loading,error}=usePage(endpoint,()=>({keyword:query.value,status:filter.value,documentId,...drill}))
 const selected=computed(()=>stock.value.find(i=>i.id===form.value.materialId))
 const statuses=['待审核','通过',apply?'未通过':'拒绝']
 const balance=computed(()=>{
@@ -76,6 +80,7 @@ async function execute(action){
  busy.value=true
  try{
    await action()
+   window.dispatchEvent(new Event('inventory-changed'))
    dialog.value=false
    ElMessage.success('操作成功')
    await load()
@@ -115,9 +120,21 @@ onMounted(async()=>{
    <h3>{{user.role==='EMPLOYEE'?'我的':''}}{{label}}列表 · {{total}}</h3>
    <p>{{apply?'待审核申请不占用库存，审核通过后扣减。':'审核通过后更新库存，待审核时可编辑或撤销自己的单据。'}}</p>
   </div>
-  <el-button :icon="Plus" type="primary" @click="open()">新建{{label}}</el-button>
+  <el-button v-if="!drill" :icon="Plus" type="primary" @click="open()">新建{{label}}</el-button>
  </header>
- <div class="doc-controls">
+ <div v-if="documentId" class="review-context">
+   消息中心 · {{label}} #{{documentId}}
+   <el-button link type="primary" @click="router.replace(route.path)">查看全部单据</el-button>
+   <p v-if="!loading&&!error&&!visible.length">该单据已移除或当前账号无权查看。</p>
+ </div>
+ <div v-else-if="drill" class="review-context">
+   库存分析 · {{drill.issueDay}} 已通过出库单
+   <small v-if="drill.warehouseId"> · 仓库 #{{drill.warehouseId}}</small>
+   <small v-if="drill.keyword"> · {{drill.keyword}}</small>
+   <el-button link type="primary" @click="router.replace(route.path)">查看全部单据</el-button>
+   <p>按分析时段查询当前单据，后续审核或资料变更可能影响结果。</p>
+ </div>
+ <div v-else class="doc-controls">
   <div class="status-switch" role="group" aria-label="按单据状态筛选">
    <button v-for="s in ['',...statuses]" :key="s" :aria-pressed="filter===s" @click="filter=s">{{s||'全部'}}</button>
   </div>

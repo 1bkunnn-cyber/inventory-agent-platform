@@ -6,9 +6,11 @@ import {request,warning,dateText} from '@/plugins/inventory'
 import {useUserStore} from '@/stores/user'
 import {usePage,fetchPage} from '@/plugins/paging'
 import PageFooter from '@/components/PageFooter.vue'
+import {useRoute} from 'vue-router'
+const initialKeyword=useRoute().query.keyword
 const alerts=ref([]),low=ref(null)
 const manager=useUserStore().user.role==='MANAGER'
-const tab=ref('stock'), query=ref(''),page=ref(1),itemId=ref(null)
+const tab=ref('stock'), query=ref(typeof initialKeyword==='string'?initialKeyword:''),page=ref(1),itemId=ref(null)
 const stock=ref([]),types=ref([]),houses=ref([]),entries=ref([]),balances=ref([])
 const loading=ref(false),busy=ref(false),form=ref({}),dialog=ref(false),error=ref('')
 const {records:visible,current,total,refresh,loading:searching,error:searchError}=usePage('/materials',()=>({keyword:query.value,lowStock:low.value}))
@@ -126,6 +128,7 @@ onMounted(load)
  <el-table class="desktop-list" v-if="tab==='stock'" :data="visible" empty-text="暂无匹配物资">
   <el-table-column label="物资 / 编号" min-width="168"><template #default="{row}">
    <b>{{row.name}}</b><small class="code">{{row.materialNumber}}</small>
+   <router-link :to="{path:'/stock-analysis',query:{keyword:row.materialNumber}}">查看补货分析</router-link>
   </template></el-table-column>
   <el-table-column label="分类" min-width="104"><template #default="{row}">{{row.typeName||row.typeId}}</template></el-table-column>
   <el-table-column label="仓库" min-width="130"><template #default="{row}">{{row.warehouseName||row.warehouseId}}</template></el-table-column>
@@ -142,6 +145,7 @@ onMounted(load)
    <article class="phone-item" v-for="row in visible" :key="row.id">
     <div><b>{{row.name}} · {{row.quantity}}</b><el-tag :type="!row.quantity?'danger':row.lowStock?'warning':'success'">{{warning(row)}}</el-tag></div>
     <small>{{row.materialNumber}} · {{row.typeName}} · {{row.warehouseName}}</small>
+    <router-link :to="{path:'/stock-analysis',query:{keyword:row.materialNumber}}">查看补货分析</router-link>
     <template v-if="manager">
      <el-button type="primary" link @click="ledger(row.id)">流水</el-button>
      <el-button type="primary" link @click="edit(row)">编辑</el-button>

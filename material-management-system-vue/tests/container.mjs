@@ -44,6 +44,13 @@ async function check(username, width) {
     await cards.first().waitFor()
     assert.equal(await cards.count(), 4)
     assert.ok(Number(await cards.first().innerText()) >= 12)
+    const inbox = await read('material-applications/inbox', () => page.getByRole('button',{name:'消息中心'}).click())
+    assert.equal(inbox.items.length, Math.min(inbox.total,20))
+    assert.ok(inbox.items.every(item => ['application','inbound','outbound'].includes(item.kind)
+      && (username==='manager')===['待审核','PENDING'].includes(item.status)))
+    await page.locator('.inbox .summary strong').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.inbox').waitFor({state:'hidden'})
     if (username === 'manager') {
       await read('materials/page', () => page.locator('aside').getByText('库存台账').click())
       // A direct refresh exercises the nginx SPA fallback and session restoration.
@@ -57,15 +64,19 @@ async function check(username, width) {
       const alerts = await read('warehouses/alerts', () => page.getByText('历史告警').click())
       assert.ok(Array.isArray(alerts))
       await page.getByText(/告警处理时的快照/).waitFor()
-      const [materials, movements] = await Promise.all([
-        read('materials', () => page.locator('aside').getByText('库存分析').click()),
-        read('material-outbounds', () => {})
-      ])
-      assert.ok(materials.length && Array.isArray(movements))
-      await page.getByText('补货清单 · ' + materials.length + ' 项', {exact:true}).waitFor()
-      await page.getByLabel('查找物资').fill(materials[0].materialNumber)
-      await page.locator('.analysis article').filter({hasText:materials[0].materialNumber}).first().waitFor()
+      const report = await read('materials/analysis', () => page.locator('aside').getByText('库存分析').click())
+      assert.equal(report.counts[0],stock.total)
+      assert.equal(report.counts.slice(1).reduce((a,b)=>a+b,0),stock.total)
+      assert.equal(report.records.length,Math.min(stock.total,20))
+      assert.equal(report.trend.length,31)
+      await page.getByText('补货清单 · ' + stock.total + ' 项', {exact:true}).waitFor()
+      const code=report.records[0].materialNumber
+      const result=await read('materials/analysis',()=>page.getByLabel('查找物资').fill(code))
+      assert.ok(result.records.some(row=>row.materialNumber===code))
+      await page.locator('.analysis[aria-busy="false"]').waitFor()
       await page.getByLabel('目标覆盖天数').selectOption('14')
+      const linked=await read('materials/page',()=>page.locator('.analysis article').filter({hasText:code}).first().getByText('查看台账').click())
+      assert.ok(linked.records.some(row=>row.materialNumber===code))
     } else {
       await page.getByRole('button', { name:'菜单' }).click()
       assert.equal(await page.locator('aside').getByText('库存台账').count(), 0)

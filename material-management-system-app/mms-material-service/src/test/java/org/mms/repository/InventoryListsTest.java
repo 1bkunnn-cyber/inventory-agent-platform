@@ -61,7 +61,23 @@ class InventoryListsTest {
             assertEquals(1, lists.all(view, user).size());
         }
         assertEquals(2, lists.all(APPLICATIONS, user).size());
+        var day = new InventoryLists.Filter();
+        var now = db.queryForObject("select outbound_time from stock_outs where id=1", java.time.LocalDateTime.class);
+        day.setIssueDay(now.toLocalDate().toString());
+        day.setAsOf(now.toString());
+        assertEquals(1, lists.page(OUTBOUND, user, day).total());
+        day.setKeyword("OUT1");
+        assertEquals(0, lists.page(OUTBOUND, user, day).total());
+        day.setKeyword(null);
+        day.setAsOf(now.minusSeconds(1).toString());
+        assertEquals(0, lists.page(OUTBOUND, user, day).total());
+        day.setAsOf("invalid");
+        assertThrows(ResponseStatusException.class, () -> lists.page(OUTBOUND, user, day));
+        var deepLink = new InventoryLists.Filter();
+        deepLink.setDocumentId(3L);
+        assertEquals(0, lists.page(APPLICATIONS, user, deepLink).total());
         user.setRole("MANAGER");
+        assertEquals(1, lists.page(APPLICATIONS, user, deepLink).total());
         assertEquals(3, lists.all(APPLICATIONS, user).size());
         f.setKeyword(null);
         f.setLowStock(true);

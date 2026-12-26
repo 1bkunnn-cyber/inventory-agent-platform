@@ -136,6 +136,8 @@ demo/ui.cjs
 demo/verify.py
 docs/acceptance.md
 docs/analysis-v23.png
+docs/analysis-v24.png
+docs/inbox-v24.png
 docs/flow-v22.png
 docs/agent-runtime.md
 docs/agent-tools.md
@@ -295,6 +297,8 @@ material-management-system-app/mms-material-service/src/main/java/org/mms/flow/F
 material-management-system-app/mms-material-service/src/main/java/org/mms/flow/FlowService.java
 material-management-system-app/mms-material-service/src/main/java/org/mms/repository/InboundRepository.java
 material-management-system-app/mms-material-service/src/main/java/org/mms/repository/InventoryLists.java
+material-management-system-app/mms-material-service/src/main/java/org/mms/controller/InventoryInboxController.java
+material-management-system-app/mms-material-service/src/main/java/org/mms/repository/InventoryInbox.java
 material-management-system-app/mms-material-service/src/main/java/org/mms/repository/MaterialApplicationRepository.java
 material-management-system-app/mms-material-service/src/main/java/org/mms/repository/MaterialRepository.java
 material-management-system-app/mms-material-service/src/main/java/org/mms/repository/MaterialTypeRepository.java
@@ -347,6 +351,7 @@ material-management-system-app/mms-material-service/src/test/java/org/mms/flow/F
 material-management-system-app/mms-material-service/src/test/java/org/mms/flow/FlowPagingTest.java
 material-management-system-app/mms-material-service/src/test/java/org/mms/flow/FlowServiceTest.java
 material-management-system-app/mms-material-service/src/test/java/org/mms/repository/InventoryListsTest.java
+material-management-system-app/mms-material-service/src/test/java/org/mms/repository/InventoryInboxTest.java
 material-management-system-app/mms-material-service/src/test/java/org/mms/service/impl/InventoryTest.java
 material-management-system-app/mms-material-service/src/test/java/org/mms/studio/AgentRuntimeTest.java
 material-management-system-app/mms-material-service/src/test/java/org/mms/studio/FactCheckTest.java
@@ -441,6 +446,7 @@ material-management-system-vue/src/assets/work.css
 material-management-system-vue/src/components/AssistantInspector.vue
 material-management-system-vue/src/components/MenuLine.vue
 material-management-system-vue/src/components/PageFooter.vue
+material-management-system-vue/src/components/InventoryInbox.vue
 material-management-system-vue/src/components/TopBar.vue
 material-management-system-vue/src/main.js
 material-management-system-vue/src/plugins/assistant.js

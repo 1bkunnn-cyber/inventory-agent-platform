@@ -12,6 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.DateTimeException;
 import java.util.List;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
@@ -27,8 +30,9 @@ public class InventoryLists {
         private int page = 1;
         private int size = 20;
         private String keyword, status, urgency;
-        private Long materialId, warehouseId, typeId;
+        private Long materialId, warehouseId, typeId, documentId;
         private Boolean lowStock;
+        private String issueDay, asOf;
     }
 
     public record Page(List<?> records, long total, int page, int size) {}
@@ -119,6 +123,7 @@ public class InventoryLists {
             where.append(" AND ").append(view.owner).append(" = ?");
             args.add(viewer.getId());
         }
+        if (view.owner != null) equal(where, args, "d.id", f.documentId);
         if (view != View.TYPES) {
             equal(where, args, view == View.ITEMS ? "m.status" : "d.status", f.status);
             equal(where, args, view == View.ITEMS ? "m.id" : "d.material_id", f.materialId);
@@ -127,12 +132,30 @@ public class InventoryLists {
             if (f.lowStock != null) where.append(f.lowStock ? " AND m.quantity <= 50" : " AND m.quantity > 50");
         }
         if (view == View.APPLICATIONS) equal(where, args, "d.urgency", f.urgency);
+        boolean drill = view == View.OUTBOUND && f.issueDay != null;
+        if (drill) {
+            // A day at either end of the reporting window is only partially covered.
+            try {
+                LocalDate day = LocalDate.parse(f.issueDay);
+                LocalDateTime end = LocalDateTime.parse(f.asOf == null ? "" : f.asOf);
+                if (day.isAfter(end.toLocalDate()) || day.isBefore(end.minusDays(30).toLocalDate()))
+                    throw new DateTimeException("outside reporting window");
+                where.append(" AND d.status IN ('通过','APPROVED') AND d.outbound_time BETWEEN ? AND ?")
+                     .append(" AND d.outbound_time >= ? AND d.outbound_time < ? AND m.id IS NOT NULL");
+                args.add(end.minusDays(30));
+                args.add(end);
+                args.add(day.atStartOfDay());
+                args.add(day.plusDays(1).atStartOfDay());
+            } catch (DateTimeException invalid) {
+                throw new ResponseStatusException(BAD_REQUEST, "请重新选择分析日期");
+            }
+        }
         boolean search = f.keyword != null && !f.keyword.isBlank();
         if (search) {
             String pattern = "%" + f.keyword.trim().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
             List<String> parts = new ArrayList<>();
-            for (String field : view.search) {
-                parts.add(field + " LIKE ? ESCAPE '!'");
+            for (String field : drill ? new String[]{"m.name", "m.material_number"} : view.search) {
+                parts.add(drill ? "LOWER(" + field + ") LIKE LOWER(?) ESCAPE '!'" : field + " LIKE ? ESCAPE '!'");
                 args.add(pattern);
             }
             where.append(" AND (").append(String.join(" OR ", parts)).append(")");
@@ -145,7 +168,7 @@ public class InventoryLists {
         long total = 0;
         if (paged) {
             // All joins are to primary keys. Omit display-only joins from counts.
-            boolean joinedFilter = view.owner != null && (search || f.warehouseId != null || f.typeId != null || f.lowStock != null);
+            boolean joinedFilter = view.owner != null && (drill || search || f.warehouseId != null || f.typeId != null || f.lowStock != null);
             String count = "SELECT COUNT(*)" + from + (joinedFilter ? view.joins : "") + where;
             total = jdbc.queryForObject(count, Long.class, args.toArray());
             sql += " LIMIT ? OFFSET ?";

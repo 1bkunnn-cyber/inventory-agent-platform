@@ -164,12 +164,23 @@ async function run(role,width){
      return send(null)
    }
    if(path==='/api/materials/3')return send(material)
-   if(path==='/api/materials')return send([material,{...material,id:4,name:'防护面罩',materialNumber:'M004',warehouseId:2,warehouseName:'二号仓'}])
-   if(path==='/api/material-outbounds')return send([
-     {materialId:3,status:'通过',quantity:30,outboundTime:new Date().toISOString()},
-     {materialId:3,status:'待审核',quantity:90,outboundTime:new Date().toISOString()},
-     {materialId:3,status:'APPROVED',quantity:90,outboundTime:new Date(Date.now()-31*86400000).toISOString()}
-   ])
+   if(path==='/api/material-applications/inbox'){
+     const items=manager&&!writes.length?[{kind:'application',id:9,status:'待审核',title:'领用申请 #9',materialName:material.name,quantity:4,time:application.createTime}]:[]
+     return send({items,total:items.length})
+   }
+   if(path==='/api/materials/analysis'){
+     const rows=[{...material,total:30,group:2},{...material,id:4,name:'防护面罩',materialNumber:'M004',warehouseId:2,warehouseName:'二号仓',total:0,group:5}]
+       .filter(m=>(!params.has('warehouseId')||m.warehouseId===Number(params.get('warehouseId')))&&m.materialNumber.includes(params.get('keyword')||''))
+     const risk=Number(params.get('risk'))
+     const counts=[rows.length,0,0,0,0,0]
+     for(const row of rows)counts[row.group]++
+     const trend=Array.from({length:31},(_,i)=>({date:'2026-03-'+String(i+1).padStart(2,'0'),quantity:counts[2]?(i===30?1:[0,1,0,3,1,0,2][i%7]):0}))
+     return send({counts,trend,asOf:'2026-03-31T17:20:00',records:rows.filter(m=>!risk||m.group===risk)})
+   }
+   if(path==='/api/material-outbounds/page'){
+     if(params.get('issueDay')!=='2026-03-25'||params.get('asOf')!=='2026-03-31T17:20:00')errors.push('missing report interval')
+     return send({records:[{id:24,materialId:3,materialName:'当日测试手套',quantity:3,outboundNumber:'OUT024',status:'通过',operatorId:2}],total:1})
+   }
    if(path==='/api/materials/page'){
      const second=params.get('page')==='2'
      const filtered=params.has('keyword')
@@ -179,7 +190,7 @@ async function run(role,width){
    if(path==='/api/material-inbounds/page')return send({records:[{id:11,operatorId:account.id,inboundNumber:'IN011',materialName:material.name,materialId:3,status:'待审核',quantity:2}],total:1})
    if(path==='/api/warehouses/alerts')return send([{movementId:52,materialId:3,name:'快照物资',quantity:4,threshold:5,createdAt:application.createTime}])
    if(path==='/api/materials/ledger')return send([{id:52,materialId:3,name:'关联物资',delta:-1,sourceType:'OUTBOUND',sourceId:10}])
-   if(path==='/api/material-types'||path==='/api/warehouses')return send([{id:1,name:'测试项'}])
+   if(path==='/api/material-types'||path==='/api/warehouses')return send([{id:1,name:'测试项'},{id:2,name:'二号仓'}])
    errors.push(path)
    return send([])
  })
@@ -221,19 +232,54 @@ async function run(role,width){
    assert.equal(await list.count(),2)
    await fits()
    await capture('analysis')
+   await button('近 7 天').click()
+   const bars=page.locator('.trend-bars button')
+   assert.equal(await bars.count(),7)
+   await bars.first().click()
+   assert.match(await page.locator('.day-readout').innerText(),/2026-03-25/)
+   await button('完整区间').click()
+   assert.equal(await bars.count(),31)
+   await page.getByText('查看当日出库单 →').click()
+   await page.locator('.doc-results b:visible').filter({hasText:'当日测试手套'}).first().waitFor()
+   await navigate('库存分析')
+   await list.first().getByText('预警 5 天').waitFor()
    await page.getByLabel('查找物资').fill('M003')
+   await page.getByText('补货清单 · 1 项',{exact:true}).waitFor()
    assert.equal(await list.count(),1)
    await page.getByLabel('查找物资').fill('')
+   await page.getByText('补货清单 · 2 项',{exact:true}).waitFor()
    await page.getByLabel('目标覆盖天数').selectOption('14')
    await page.locator('.buckets button').filter({hasText:'预警'}).click()
+   await page.locator('.analysis[aria-busy="false"]').waitFor()
+   await page.getByText('补货清单 · 1 项',{exact:true}).waitFor()
    assert.equal(await list.count(),1)
    assert.equal(await list.locator(':scope > b').textContent(),'建议补货9')
    await page.getByLabel('分析仓库').selectOption('2')
    await page.getByText('没有匹配的物资').waitFor()
    await button('重置筛选').click()
-   await list.last().getByText('缺少记录').waitFor()
+   await list.filter({hasText:'缺少记录'}).waitFor()
+   await list.first().getByText('查看台账').click()
+   await page.getByText('共 1 条').waitFor()
+   assert.equal(await page.getByPlaceholder('搜索物资名称或编号').inputValue(),'M003')
  }
- await navigate('领用申请')
+ await button('消息中心').click()
+ const inbox=page.locator('.inbox')
+ if(manager){
+   await inbox.getByText('本页未读 1').waitFor()
+   await capture('inbox')
+   const linked=page.waitForRequest(r=>r.url().includes('/material-applications/page?')&&new URL(r.url()).searchParams.get('documentId')==='9')
+   await inbox.getByText('领用申请 #9').click()
+   await linked
+   await button('查看全部单据').click()
+   await button('消息中心').click()
+   await inbox.getByText('本页未读 0').waitFor()
+   await page.keyboard.press('Escape')
+   await inbox.waitFor({state:'hidden'})
+ }else{
+   await inbox.getByText('暂无审批结果').waitFor()
+   await page.keyboard.press('Escape')
+   await navigate('领用申请')
+ }
  await button(manager?'审核':'编辑').waitFor()
  await capture('review')
  await fits()

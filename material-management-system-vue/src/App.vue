@@ -9,6 +9,7 @@ import { Grid, Box, Tickets, Download, Upload, DataAnalysis, House, Files, Van, 
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { ChatDotRound } from '@element-plus/icons-vue'
 import './assets/work.css'
+import InventoryInbox from './components/InventoryInbox.vue'
 const route = useRoute()
 const account = useUserStore()
 const open = ref(false)
@@ -62,6 +63,7 @@ function logout(){account.logout();location.replace('/login')}
     <button class="toggle" aria-label="菜单" :aria-expanded="open" @click="open=true"><el-icon><Menu/></el-icon></button>
     <b>{{title}}</b>
     <button class="launch" aria-label="搜索功能" @click="search"><el-icon><Search/></el-icon><span>搜索功能</span><kbd>Ctrl K</kbd></button>
+    <InventoryInbox v-if="account.legacyAccess" :key="account.user.id+':'+role" :user="account.user"/>
     <router-link class="identity" to="/personal-center"><i aria-hidden="true">{{account.user.username?.slice(0,1).toUpperCase()}}</i><span>{{account.user.username}} · {{({ADMIN:'管理员',MANAGER:'审核员',EMPLOYEE:'员工'})[role] || role}}</span></router-link>
     <button aria-label="退出登录" title="退出登录" @click="logout"><el-icon><SwitchButton/></el-icon></button>
   </header>
@@ -73,7 +75,7 @@ function logout(){account.logout();location.replace('/login')}
     <p v-if="!results.length">没有匹配的页面，请换个关键词。</p></nav>
    </div>
   </dialog>
-  <main><router-view :key="route.path"/></main>
+  <main><router-view :key="route.query.documentId||route.query.issueDay ? route.fullPath : route.path"/></main>
 </div>
 <router-view v-else/>
 </el-config-provider>
