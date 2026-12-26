@@ -164,6 +164,12 @@ async function run(role,width){
      return send(null)
    }
    if(path==='/api/materials/3')return send(material)
+   if(path==='/api/materials')return send([material,{...material,id:4,name:'防护面罩',materialNumber:'M004',warehouseId:2,warehouseName:'二号仓'}])
+   if(path==='/api/material-outbounds')return send([
+     {materialId:3,status:'通过',quantity:30,outboundTime:new Date().toISOString()},
+     {materialId:3,status:'待审核',quantity:90,outboundTime:new Date().toISOString()},
+     {materialId:3,status:'APPROVED',quantity:90,outboundTime:new Date(Date.now()-31*86400000).toISOString()}
+   ])
    if(path==='/api/materials/page'){
      const second=params.get('page')==='2'
      const filtered=params.has('keyword')
@@ -191,6 +197,7 @@ async function run(role,width){
  async function capture(scene){
   if(process.env.FLOW_SCREENSHOTS==='1'&&manager){
    await page.waitForTimeout(400)
+   await page.locator('.el-message').first().waitFor({state:'hidden'})
    await page.screenshot({path:'../logs/'+scene+'-'+width+'.png',timeout:15000,fullPage:true})
   }
  }
@@ -207,8 +214,28 @@ async function run(role,width){
  await page.getByLabel('搜索页面').fill('协同')
  assert.equal(await page.locator('.finder nav a').count(),1)
  await page.keyboard.press('Escape')
+ if(manager){
+   await navigate('库存分析')
+   const list=page.locator('.analysis article')
+   await list.first().getByText('预警 5 天').waitFor()
+   assert.equal(await list.count(),2)
+   await fits()
+   await capture('analysis')
+   await page.getByLabel('查找物资').fill('M003')
+   assert.equal(await list.count(),1)
+   await page.getByLabel('查找物资').fill('')
+   await page.getByLabel('目标覆盖天数').selectOption('14')
+   await page.locator('.buckets button').filter({hasText:'预警'}).click()
+   assert.equal(await list.count(),1)
+   assert.equal(await list.locator(':scope > b').textContent(),'建议补货9')
+   await page.getByLabel('分析仓库').selectOption('2')
+   await page.getByText('没有匹配的物资').waitFor()
+   await button('重置筛选').click()
+   await list.last().getByText('缺少记录').waitFor()
+ }
  await navigate('领用申请')
  await button(manager?'审核':'编辑').waitFor()
+ await capture('review')
  await fits()
  if(manager){
   assert.equal(await button('编辑').count(),0)
@@ -220,6 +247,8 @@ async function run(role,width){
   await button('编辑').waitFor()
   assert.equal(await button('审核').count(),0)
   await navigate('库存台账')
+  await button('编辑').waitFor()
+  await capture('inventory')
   await page.locator('.el-pagination .btn-next').click()
   await page.getByText('第二页物资').first().waitFor({state:'attached'})
   await page.getByPlaceholder('搜索物资名称或编号').fill('手套')
@@ -418,6 +447,7 @@ async function run(role,width){
  await fits()
  await navigate('Agent Studio')
  await page.locator('.vue-flow__node').first().waitFor()
+ await capture('studio')
  if(manager){
   await button('＋业务查询').click()
   const edge=page.locator('.vue-flow__edge-path').first()

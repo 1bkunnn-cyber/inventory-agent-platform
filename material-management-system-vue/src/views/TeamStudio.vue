@@ -64,6 +64,14 @@ const layers=computed(()=>{
  return levels
 })
 const money=c=>new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'}).format(c/100)
+const estimate=computed(()=>{
+ if(!purchase.value||!Number.isInteger(qty.value)||qty.value<1||qty.value>1e9)return
+ try{
+  const unit=cents(price.value), total=unit*qty.value
+  if(unit<=1e9&&Number.isSafeInteger(total))return {total,remaining:cents(budget.value)-total}
+ }catch{ /* 不完整的输入在提交时校验 */ }
+})
+const completed=computed(()=>run.value?.tasks.filter(t=>t.status==='COMPLETED').length||0)
 const time=ms=>new Date(ms).toLocaleString('zh-CN',{hour12:false})
 function cents(s){
  if(!/^\d+(\.\d{1,2})?$/.test(s))throw Error('金额最多保留两位小数')
@@ -175,7 +183,8 @@ async function save(revision){
 </script>
 <template>
 <section class="team">
- <div class="row">
+ <div class="row team-tools">
+  <b>协作与工具</b>
   <button :aria-expanded="panel==='team'" :disabled="busy" @click="open('team')">智能体协作</button>
   <button :aria-expanded="panel==='registry'" :disabled="busy" @click="open('registry')">只读工具库</button>
   <button :aria-expanded="panel==='profiles'" :disabled="busy" @click="open('profiles')">模型与提示词</button>
@@ -226,8 +235,9 @@ async function save(revision){
   </div>
  </section>
  <template v-if="panel==='team'">
-  <h3>{{scenarios[scenario]}}</h3>
-  <p v-if="queue">上次刷新时本租户执行中 {{queue.running}} / {{queue.limit}} 个任务</p>
+  <div class="row heading"><h3>{{scenarios[scenario]}}</h3>
+   <small v-if="queue">上次刷新时本租户执行中 {{queue.running}} / {{queue.limit}} 个任务</small>
+  </div>
   <label>业务场景 <select aria-label="业务场景" v-model="scenario" :disabled="busy"><option v-for="(label,id) in scenarios" :key="id" :value="id">{{label}}</option></select></label>
   <label v-if="scenario==='DISCOVERY'"> 组合工具 <select v-model="selected" :disabled="busy" @change="pick">
    <option value="">从目标识别</option>
@@ -242,6 +252,11 @@ async function save(revision){
    <label>单价（元）<input required inputmode="decimal" v-model.trim="price"></label>
    <label>预算（元）<input required inputmode="decimal" v-model.trim="budget"></label></template>
    <button class="primary" :disabled="busy||(needsStock&&!resource)||!goal">启动协作</button>
+   <div v-if="estimate" class="wide row estimate" :class="{over:estimate.remaining<0}" role="status">
+    <b>按目标数量估算 {{money(estimate.total)}}</b>
+    {{estimate.remaining<0?'超出预算':'预算结余'}} {{money(Math.abs(estimate.remaining))}}
+    <small>实际采购量以复核后的草稿为准，提交前需人工确认。</small>
+   </div>
   </form>
   <p v-if="needsStock&&!stocks.length">请先在资源台账添加库存物资。</p>
   <div class="row history">
@@ -250,10 +265,15 @@ async function save(revision){
    </select></label>
    <button :disabled="busy" @click="act(loadRuns)">刷新记录</button>
   </div>
+  <p v-if="!run&&!busy&&!error">暂无协作记录。启动后可在此跟踪每个任务的执行结果。</p>
   <article v-if="run" class="team-run" :data-status="run.status">
    <div class="row"><strong>{{states[run.status]||run.status}}</strong><span v-if="run.quantity">物资 #{{run.resourceId}} · 目标 {{run.quantity}} · 单价 {{money(run.unitPriceCents)}} · 预算 {{money(run.budgetCents)}}</span>
     <span v-else>{{scenarios[run.scenario]}} · 只读</span><small>{{run.tokens}} tokens　重规划 {{run.replans}} 次</small></div>
    <p><b v-if="run.tool">{{identity(run)}}　</b>{{run.goal}}</p>
+   <div class="row progress" v-if="run.tasks.length">
+    <b>执行进度</b><progress aria-label="已完成任务" :value="completed" :max="run.tasks.length"/>
+    <span>{{completed}} / {{run.tasks.length}} 已完成</span><small>选择任务查看证据与决策</small>
+   </div>
    <div class="board">
     <div class="graph">
      <div class="level" v-for="(level,i) in layers" :key="i">
@@ -279,7 +299,7 @@ async function save(revision){
    <details open><summary>协作消息（{{run.messages.length}}）</summary>
     <div class="messages"><div v-for="m in run.messages" :key="m.seq"><small>{{time(m.createdMs)}} · {{names[m.from]||m.from}} → {{names[m.to]||m.to}} · {{m.type}}</small> {{m.text}}</div></div>
    </details>
-   <p v-if="run.draft">采购草稿 · 数量 {{run.draft.quantity}} · 预计金额 {{money(run.draft.quantity*run.unitPriceCents)}}</p>
+   <p v-if="run.draft" class="draft">采购草稿 · 数量 {{run.draft.quantity}} · 预计金额 {{money(run.draft.quantity*run.unitPriceCents)}}</p>
    <div class="row">
     <button v-if="run.status==='WAITING_CONFIRMATION'&&run.draft" class="primary" :disabled="busy" @click="act(()=>finish('confirm'))">确认提交采购单</button>
     <button v-if="['RUNNING','WAITING_CONFIRMATION'].includes(run.status)" :disabled="busy" @click="act(()=>finish('cancel'))">取消协作</button>
@@ -310,30 +330,44 @@ async function save(revision){
 .registry input[type=checkbox]{width:auto;margin-right:6px}
 .registry .row label{min-width:0}
 
-.team{background:white;border:1px solid #dce5f1;border-radius:14px;padding:16px;margin:16px 0;color:#203252;overflow-wrap:anywhere}
+.team{background:white;border:1px solid #dce7e6;border-radius:14px;padding:clamp(12px,1.6vw,22px);margin:16px 0;color:#152f3d;overflow-wrap:anywhere}
+.team-tools b,.heading h3{margin-right:auto}
+.team-tools b{font-size:16px}
+.team-tools button{font-size:13px;font-weight:600}
+.team form{margin-top:14px}
+.estimate,.draft{background:#ecf8f5;color:#09685e;padding:12px;border-radius:9px}
+.over,.draft,[data-status="WAITING_CONFIRMATION"] strong,[data-status="NEEDS_REVIEW"] strong{color:#88530d;background:#fff5df}
+[data-status="FAILED"] strong,[role=alert]{background:#fff0ed;color:#a23729;padding:10px;border-radius:8px}
+.progress{margin:18px 0 12px}
+progress{accent-color:#087f73;flex:1;min-width:74px;max-width:240px;height:10px}
+.history label{min-width:0}
+.team :focus-visible{outline:3px solid #44b9aa;outline-offset:2px}
 .team *{box-sizing:border-box}
 .row,.level{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-button,input,select,textarea{font:inherit;color:inherit;background:white;padding:9px 12px;border:1px solid #cedaf0;border-radius:8px;max-width:100%;min-width:0}
+button,input,select,textarea{font:inherit;color:#173a42;background:white;padding:9px 12px;border:1px solid #cddedc;border-radius:8px;max-width:100%;min-width:0}
 button,summary{cursor:pointer}
 button:disabled{opacity:.55;cursor:default}
-button:hover:not(:disabled),[aria-pressed=true],[aria-expanded=true]{border-color:#3268ed;background:#edf3ff;color:#204cc0}
-button.primary{background:#275de2;color:white}
-form{display:grid;grid-template-columns:2fr repeat(3,1fr) auto;gap:12px;align-items:end}
+button:hover:not(:disabled),[aria-pressed=true],[aria-expanded=true]{border-color:#23968a;background:#e6f6f2;color:#08665f}
+button.primary,.team button.primary:not(:disabled):hover{background:#087f73;color:white;border-color:#087f73}
+.team button.primary:not(:disabled):hover{background:#066458}
+form{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) auto;gap:12px;align-items:end}
 form label,textarea{display:grid;gap:5px;min-width:0}
 .wide{grid-column:1/-1}
-label,small,span{color:#566885}
+label,small,span{color:#516972}
 small{font-size:12px}
 textarea{width:100%;margin:8px 0}
 .history,.profiles,.team-run,.version{margin-top:16px;border-top:1px solid #e1e9f7;padding-top:14px}
 strong{background:#dff6f0;color:#106556;padding:6px 10px;border-radius:6px}
 .board{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px}
-.graph,aside{padding:14px;background:#f4f7fc;border-radius:12px}
+.graph,aside{padding:14px;background:#f3f8f7;border-radius:12px}
+aside{border:1px solid #dce7e6;background:white}
 .level{padding:7px 0}
 .level button{text-align:left;flex:1 1 152px;font-size:13px}
 .level button small{display:block;margin-top:4px}
 .messages,pre{max-height:210px;overflow:auto;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
 .messages div{padding:8px 0;border-bottom:1px solid #e5ecf6}
-summary{margin:12px 0;color:#2854ac}
+summary{margin:12px 0;color:#087467}
 [role=alert]{color:#b72841}
-@media(max-width:950px){form,.board{grid-template-columns:minmax(0,1fr)}.row label{min-width:0}}
+@media(max-width:1050px){form,.board{grid-template-columns:minmax(0,1fr)}.row label{min-width:0}}
+@media(max-width:600px){.team-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.team-tools b{grid-column:1/-1}.team-tools button{padding:10px 4px}.history label{display:grid;gap:6px}}
 </style>

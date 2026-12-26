@@ -2,16 +2,17 @@
   <div class="permission-manage" v-if="userStore.user">
 
     <!-- 内容区域 -->
-    <div class="content">
+    <div class="content directory panel">
+      <h2>账号权限 <small>{{ directoryRows.length }} / {{ users.length }}</small></h2>
 
       <!-- 操作栏 -->
       <div class="operation-bar">
-        <el-button type="primary" disabled>权限管理</el-button>
+        <el-input clearable v-model="directoryTerm" placeholder="搜索账号或角色" aria-label="搜索账号权限" />
       </div>
 
       <!-- 权限列表 -->
       <el-table
-        :data="users"
+        :data="directoryRows"
         style="width: 100%" border v-loading="loading"
       >
 
@@ -19,7 +20,7 @@
         <el-table-column prop="username" label="用户名" min-width="150" />
         <el-table-column prop="role" label="角色" width="150" align="center">
           <template #default="{ row }">
-            {{ row.role === 'MANAGER' ? '管理员' : '员工' }}
+            {{ roleLabel(row.role) }}
           </template>
         </el-table-column>
         <el-table-column label="操作" width="150" align="center">
@@ -77,6 +78,16 @@
 </template>
 
 <script setup lang="ts">
+import { computed as deriveRows } from 'vue'
+const directoryTerm = ref('')
+const roleLabel = (role: string) => new Map([['MANAGER','审核员'],['ADMIN','管理员'],['EMPLOYEE','员工']]).get(role) ?? role
+const directoryRows = deriveRows(() => {
+  const term = directoryTerm.value.trim().toLowerCase()
+  return term ? users.value.filter(row =>
+    [row.id, row.username, row.role, roleLabel(row.role)].some(value => String(value ?? '').toLowerCase().includes(term))
+  ) : users.value
+})
+
 import { ref, onMounted } from 'vue';
 import { ElMessage, type FormInstance } from 'element-plus';
 import { usePermissionStore, type User, type PermissionForm } from '@/stores/permission';

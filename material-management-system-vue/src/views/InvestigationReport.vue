@@ -11,8 +11,8 @@ const label=value=>labels[value]??value
 <template>
 <div class="report">
   <strong role="status" :class="{approved:plan.status==='approved'}">{{plan.status==='approved'?'复核通过':'需要人工核对'}} · {{label(plan.mode)}}</strong>
-  <p>{{plan.goal}}</p>
-  <p>{{plan.answer}}</p>
+  <p class="goal">{{plan.goal}}</p>
+  <p class="answer">{{plan.answer}}</p>
   <p><b>复核意见</b>　{{plan.review}}</p>
   <small>{{plan.steps}} 步 · 模型选择 {{plan.modelCalls}} 次 · {{plan.tokens??0}} tokens · {{label(plan.stopReason)}}<template v-if="plan.durationMs!=null"> · {{plan.durationMs}} ms</template></small>
   <p v-if="plan.trace?.some(s=>s.source==='history')" class="learned">本次规划参考了同类目标的历史取证结果。展开轨迹可查看每次排序依据。</p>
@@ -33,13 +33,16 @@ const label=value=>labels[value]??value
 </template>
 <style scoped>
 .learned{padding:10px;border-left:3px solid #248378;background:#edf9f6;color:#1b6059}
-.report{margin:14px 0;overflow-wrap:anywhere}
+.report{margin:14px 0;overflow-wrap:anywhere;line-height:1.7}
+.goal{color:#516972;font-size:13px}
+.answer{padding:12px 14px;border-radius:10px;background:#f2f7f6;color:#153e40}
 strong{display:inline-block;padding:4px 10px;border-radius:8px;background:#fff2d9;color:#874506}
 .approved{background:#ddf6ef;color:#126252}
-summary{cursor:pointer;color:#2156ac;font-weight:600;padding:9px 0}
+summary{cursor:pointer;color:#087467;font-weight:600;padding:9px 0}
 details{border-top:1px solid #d8e2ee;margin-top:8px}
 ol{padding-left:24px}
-li{border-left:2px solid #b4ceff;padding-left:12px}
+li{border-left:2px solid #93d1c6;padding-left:12px;margin:12px 0}
+li::marker{color:#087f73;font-weight:600}
 p{white-space:pre-line;margin:8px 0}
 small{color:#51647e}
 </style>

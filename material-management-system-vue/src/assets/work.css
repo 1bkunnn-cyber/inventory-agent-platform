@@ -87,6 +87,16 @@ body{margin:0;font-family:"Microsoft YaHei",system-ui,sans-serif}
 .search-row button{cursor:pointer;border:0;background:none;color:#087f73}
 .workspace .el-button{border-radius:8px}
 .workspace main .panel{box-shadow:0 4px 16px #14344204}
+.workspace main .content.directory{padding:clamp(14px,2vw,26px)!important}
+.directory h2{margin:0;color:#163546;font-size:20px}
+.directory h2 small{margin-left:8px;font-size:13px;color:#55717c;font-weight:500}
+.workspace main .directory .operation-bar{margin:18px 0;justify-content:space-between}
+.directory .operation-bar>.el-input{max-width:340px}
+.workspace main .directory .el-table{box-shadow:none;border-radius:10px}
+.workspace main .directory .task-card,.workspace main .personal-center .el-card{border:1px solid #dce7e7;box-shadow:none;border-radius:14px}
+.workspace main .directory .card-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))}
+.workspace main .directory .el-dialog{max-width:calc(100vw - 28px)}
+.workspace main .directory .el-table .cell{word-break:normal;overflow-wrap:anywhere}
 .workspace .el-tag{border-radius:6px}
 @media(max-width:700px){
 .workspace>header{height:58px}

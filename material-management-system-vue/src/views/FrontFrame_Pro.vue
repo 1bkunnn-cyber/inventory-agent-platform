@@ -11,6 +11,11 @@
           <div class="hero-text">
             <h1>{{ projectStore.getProjectName }}</h1>
             <p>库存动态 · 领用审批 · 智能查询</p>
+            <nav class="quick-links" aria-label="业务快捷入口">
+              <router-link to="/dashboard">进入工作台</router-link>
+              <router-link to="/application-manage">领用申请</router-link>
+              <router-link to="/assistant">物资助手</router-link>
+            </nav>
           </div>
           <!-- Hero Carousel (Smaller, Card-like) -->
           <div class="hero-carousel-wrapper">
@@ -332,7 +337,13 @@ onMounted(async () => {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-@media(max-width:700px){
+.hero-section{background:linear-gradient(110deg,#103442,#0b5755);border-radius:18px}
+.hero-text h1{color:white}
+.hero-text p{color:#cee5e5}
+.quick-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
+.quick-links a{border:1px solid #91bcba;color:white;text-decoration:none;border-radius:8px;padding:10px 14px;font-size:14px}
+.quick-links a:first-child,.quick-links a:hover{color:#104742;background:#a3f5d9}
+@media(max-width:850px){
   .hero-content{flex-direction:column;gap:12px}
   .hero-section{padding:18px;margin:12px}
   .hero-carousel-wrapper{width:100%;min-width:0}

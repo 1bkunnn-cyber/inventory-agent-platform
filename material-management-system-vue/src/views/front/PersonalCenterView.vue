@@ -269,8 +269,13 @@ onMounted(() => {
 
 <style scoped>
 .personal-center {
-  min-height: 100vh;
-  background-color: #f5f7fa;
+  background:transparent;
+}
+.personal-center h2{font-size:18px;color:#143746;margin:0}
+.personal-center .info-card{margin-top:0}
+@media(max-width:680px){
+  .personal-center .el-col-12{max-width:100%;flex:0 0 100%}
+  .personal-center :deep(.el-form-item__content){min-width:0}
 }
 
 .content {

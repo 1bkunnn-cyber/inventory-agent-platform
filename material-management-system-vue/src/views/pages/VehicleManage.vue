@@ -3,15 +3,17 @@
   <div class="vehicle-manage">
 
     <!-- 内容区域 -->
-    <div class="content">
+    <div class="content directory panel">
+      <h2>车辆档案 <small>{{ directoryRows.length }} / {{ vehicleList.length }}</small></h2>
 
       <!-- 操作栏 -->
       <div class="operation-bar">
+        <el-input clearable v-model="directoryTerm" placeholder="搜索编号、车牌或品牌" aria-label="搜索车辆档案" />
         <el-button type="primary" @click="openAddDialog">添加车辆</el-button>
       </div>
 
       <!-- 车辆列表 -->
-      <el-table :data="vehicleList" style="width: 100%" border>
+      <el-table :data="directoryRows" style="width: 100%" border>
         <el-table-column prop="id" label="ID" width="100" />
         <el-table-column prop="vehicleId" label="车辆编号" />
         <el-table-column prop="brand" label="品牌" width="150" />
@@ -78,6 +80,15 @@
 </template>
 
 <script setup lang="ts">
+import { computed as deriveRows } from 'vue'
+const directoryTerm = ref('')
+const directoryRows = deriveRows(() => {
+  const term = directoryTerm.value.trim().toLowerCase()
+  return term ? vehicleList.value.filter(row =>
+    [row.id, row.vehicleId, row.licensePlate, row.brand, row.model, row.status].some(value => String(value ?? '').toLowerCase().includes(term))
+  ) : vehicleList.value
+})
+
 import { ref, onMounted } from 'vue';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
 import { useVehicleStore, vehicleFields, type Vehicle } from '@/stores/vehicle';

@@ -49,6 +49,7 @@ function unlink({edge}){
 <header><strong>{{items.length}} 个节点 · {{edges.length}} 条依赖</strong>
 <button type="button" aria-label="缩小画布" @click="zoomOut()">−</button>
 <button type="button" aria-label="放大画布" @click="zoomIn()">＋</button>
+<button type="button" @click="fit">适应画布</button>
 <button type="button" @click="layout">自动布局</button></header>
 <div class="stage">
 <VueFlow v-model:nodes="nodes" v-model:edges="edges" :nodes-connectable="editable" :delete-key-code="null"
@@ -62,14 +63,18 @@ function unlink({edge}){
  </template>
 </VueFlow>
 </div>
-<footer role="status">{{notice || (editable?'从右侧圆点拖到下一节点左侧，双击连线断开。位置仅供预览。':'拖动查看依赖关系')}}</footer>
+<footer role="status" :class="{warning:notice}">{{notice || (editable?'从右侧圆点拖到下一节点左侧，双击连线断开。位置仅供预览。':'只读模式 · 拖动查看依赖关系')}}</footer>
 </section>
 </template>
 <style scoped>
 .map{margin:14px 0;border:1px solid #d5e1eb;border-radius:14px;overflow:hidden;background:white;color:#243f56}
 header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 12px;font-size:13px}
 strong{margin-right:auto}
-.stage{height:clamp(260px,36vh,440px);background:radial-gradient(#cddbe7 1px,transparent 1px) 0 0/16px 16px #f5f9fc}
+.stage{height:clamp(260px,36vh,440px);background:radial-gradient(#c7dcd9 1px,transparent 1px) 0 0/16px 16px #f3f8f7}
+header button{color:#08685e;font:inherit;background:white;border:1px solid #cddedc;border-radius:7px;padding:6px 9px;cursor:pointer}
+header button:hover{background:#e6f6f2}
+.warning{background:#fff5df;color:#88530d}
+@media(max-width:560px){header strong{flex-basis:100%}header button{flex:auto;padding:8px 5px}}
 .task{box-sizing:border-box;width:154px;height:66px;border:1px solid #b9cddd;border-top:4px solid var(--tone);border-radius:10px;padding:8px 14px;background:white;box-shadow:0 3px 10px #18324b10}
 .task b{display:block;font-size:14px;color:var(--tone)}
 .task span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#597082;font:12px/20px monospace}

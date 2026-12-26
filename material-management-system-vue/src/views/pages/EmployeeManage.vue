@@ -3,15 +3,17 @@
   <div class="employee-manage">
 
     <!-- 内容区域 -->
-    <div class="content">
+    <div class="content directory panel">
+      <h2>员工目录 <small>{{ directoryRows.length }} / {{ employeeList.length }}</small></h2>
 
       <!-- 操作栏 -->
       <div class="operation-bar">
+        <el-input clearable v-model="directoryTerm" placeholder="搜索姓名、电话或部门" aria-label="搜索员工目录" />
         <el-button type="primary" @click="openAddDialog">添加员工</el-button>
       </div>
 
       <!-- 员工列表 -->
-      <el-table :data="employeeList" style="width: 100%" border fit>
+      <el-table :data="directoryRows" style="width: 100%" border fit>
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="name" label="姓名" width="120" show-overflow-tooltip />
         <el-table-column prop="phone" label="电话" width="140" />
@@ -122,6 +124,15 @@
 </template>
 
 <script setup lang="ts">
+import { computed as deriveRows } from 'vue'
+const directoryTerm = ref('')
+const directoryRows = deriveRows(() => {
+  const term = directoryTerm.value.trim().toLowerCase()
+  return term ? employeeList.value.filter(row =>
+    [row.id, row.name, row.phone, row.departmentName, row.username].some(value => String(value ?? '').toLowerCase().includes(term))
+  ) : employeeList.value
+})
+
 import { ref, onMounted, computed } from 'vue';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
 import { useEmployeeStore, employeeFields, type Employee } from '@/stores/employee';

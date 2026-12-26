@@ -2,15 +2,17 @@
   <div class="department-manage">
 
     <!-- 内容区域 -->
-    <div class="content">
+    <div class="content directory panel">
+      <h2>部门目录 <small>{{ directoryRows.length }} / {{ departmentList.length }}</small></h2>
 
       <!-- 操作栏 -->
       <div class="operation-bar">
+        <el-input clearable v-model="directoryTerm" placeholder="搜索部门名称或说明" aria-label="搜索部门目录" />
         <el-button type="primary" @click="openAddDialog">添加部门</el-button>
       </div>
 
       <!-- 部门列表 -->
-      <el-table :data="departmentList" style="width: 100%" border>
+      <el-table :data="directoryRows" style="width: 100%" border>
         <el-table-column prop="id" label="ID" width="100" />
         <el-table-column prop="name" label="部门名称" width="200" />
         <el-table-column prop="description" label="部门描述" show-overflow-tooltip />
@@ -63,6 +65,15 @@
 </template>
 
 <script setup lang="ts">
+import { computed as deriveRows } from 'vue'
+const directoryTerm = ref('')
+const directoryRows = deriveRows(() => {
+  const term = directoryTerm.value.trim().toLowerCase()
+  return term ? departmentList.value.filter(row =>
+    [row.id, row.name, row.description].some(value => String(value ?? '').toLowerCase().includes(term))
+  ) : departmentList.value
+})
+
 import { ref, onMounted } from 'vue';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
 import { useDepartmentStore, departmentFields, type Department } from '@/stores/department';

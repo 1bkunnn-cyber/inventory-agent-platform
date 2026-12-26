@@ -12,7 +12,17 @@ const tab=ref('stock'), query=ref(''),page=ref(1),itemId=ref(null)
 const stock=ref([]),types=ref([]),houses=ref([]),entries=ref([]),balances=ref([])
 const loading=ref(false),busy=ref(false),form=ref({}),dialog=ref(false),error=ref('')
 const {records:visible,current,total,refresh,loading:searching,error:searchError}=usePage('/materials',()=>({keyword:query.value,lowStock:low.value}))
-const discrepancies=computed(()=>balances.value.filter(i=>i.expected!==i.actual).length)
+const onlyMismatch=ref(false), balanceQuery=ref(''), balancePage=ref(1)
+const mismatches=computed(()=>balances.value.filter(i=>i.expected!==i.actual))
+const discrepancies=computed(()=>mismatches.value.length)
+const checked=computed(()=>(onlyMismatch.value?mismatches.value:balances.value)
+ .filter(i=>i.name.toLowerCase().includes(balanceQuery.value.toLowerCase())))
+const stats=computed(()=>[
+ ['匹配物资',total.value],['本页正常',visible.value.filter(i=>i.quantity>0&&!i.lowStock).length],
+ ['本页低库存',visible.value.filter(i=>i.quantity>0&&i.lowStock).length],
+ ['本页缺货',visible.value.filter(i=>i.quantity===0).length]
+])
+const sourceName=row=>({INBOUND:'入库',OUTBOUND:'出库'}[row.sourceType]||row.sourceType)
 const nameOf=(list,id)=>list.find(i=>i.id===id)?.name || id
 let sequence=0, searchSequence=0
 async function search(keyword=''){
@@ -35,9 +45,11 @@ async function load(){
    const result=await request('/materials/ledger?page='+page.value+'&size=20'+(itemId.value?'&materialId='+itemId.value:''))
    if(id===sequence)entries.value=result
   }else if(tab.value==='alerts'){
-   alerts.value=await request('/warehouses/alerts')
+   const rows=await request('/warehouses/alerts')
+   if(id===sequence)alerts.value=rows
   }else if(tab.value==='balance'){
-   balances.value=await request('/materials/reconciliation')
+   const rows=await request('/materials/reconciliation')
+   if(id===sequence){balances.value=rows;balancePage.value=1}
   }else{
    await refresh()
   }
@@ -45,8 +57,8 @@ async function load(){
  finally{if(id===sequence)loading.value=false}
 }
 function ledger(id){
- const material=visible.value.find(i=>i.id===id)
- if(material)stock.value=[material]
+ const material=visible.value.find(i=>i.id===id)||balances.value.find(i=>i.id===id)||alerts.value.find(i=>i.materialId===id)
+ if(material)stock.value=[{...material,id}]
  else stock.value=[]
  itemId.value=id
  tab.value='ledger'
@@ -64,6 +76,7 @@ async function edit(row){
  dialog.value=true
 }
 async function save(){
+ if(busy.value)return
  const {id,name,materialNumber,typeId,warehouseId,status}=form.value
  if(!name||!materialNumber||!typeId||!warehouseId)return ElMessage.warning('请填写完整物资资料')
  busy.value=true
@@ -83,7 +96,7 @@ async function remove(row){
 onMounted(load)
 </script>
 <template>
-<section v-loading="loading||searching" class="panel">
+<section v-loading="loading||searching" class="panel stock-book">
  <div class="tools">
   <el-radio-group v-model="tab" @change="load">
    <el-radio-button value="stock">物资资料</el-radio-button>
@@ -91,22 +104,29 @@ onMounted(load)
    <el-radio-button v-if="manager" value="balance">库存对账</el-radio-button>
    <el-radio-button v-if="manager" value="alerts">历史告警</el-radio-button>
   </el-radio-group>
-  <div style="flex:1"></div>
+  <el-button :icon="Refresh" @click="load">刷新</el-button>
+  <el-button v-if="tab==='stock' && manager" type="primary" :icon="Plus" @click="edit()">新增物资</el-button>
+ </div>
+ <dl v-if="tab==='stock'&&!searchError" class="totals">
+  <div v-for="[label,value] in stats" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
+ </dl>
+ <div v-if="tab==='stock'||tab==='ledger'" class="tools">
   <el-input v-if="tab==='stock'" v-model.trim="query" :prefix-icon="Search" clearable placeholder="搜索物资名称或编号"/>
   <el-select v-if="tab==='stock'" v-model="low" clearable placeholder="全部库存" style="width:120px">
     <el-option label="库存预警" :value="true"/><el-option label="库存正常" :value="false"/>
   </el-select>
   <el-select v-if="tab==='ledger'" v-model="itemId" placeholder="全部物资" clearable filterable remote :remote-method="search" @focus="search()" style="width:200px" @change="page=1;load()">
-   <el-option v-for="i in stock" :key="i.id" :value="i.id" :label="i.name+' · '+i.materialNumber"/>
+   <el-option v-for="i in stock" :key="i.id" :value="i.id" :label="i.name+' · '+(i.materialNumber||'#'+i.id)"/>
   </el-select>
-  <el-button :icon="Refresh" @click="load">刷新</el-button>
-  <el-button v-if="tab==='stock' && manager" type="primary" :icon="Plus" @click="edit()">新增物资</el-button>
+  <el-button v-if="tab==='stock'&&(query||low!=null)" text type="primary" @click="query='';low=null">清空筛选</el-button>
+  <el-button v-if="tab==='ledger'&&itemId" text type="primary" @click="itemId=null;page=1;load()">查看全部流水</el-button>
  </div>
  <el-alert v-if="error" type="error" :title="error" :closable="false"/>
  <el-alert v-if="tab==='stock'&&searchError" :title="searchError" type="error" :closable="false"/>
  <el-table class="desktop-list" v-if="tab==='stock'" :data="visible" empty-text="暂无匹配物资">
-  <el-table-column prop="materialNumber" label="物资编号" min-width="116"/>
-  <el-table-column prop="name" label="物资名称" min-width="145"/>
+  <el-table-column label="物资 / 编号" min-width="168"><template #default="{row}">
+   <b>{{row.name}}</b><small class="code">{{row.materialNumber}}</small>
+  </template></el-table-column>
   <el-table-column label="分类" min-width="104"><template #default="{row}">{{row.typeName||row.typeId}}</template></el-table-column>
   <el-table-column label="仓库" min-width="130"><template #default="{row}">{{row.warehouseName||row.warehouseId}}</template></el-table-column>
   <el-table-column prop="quantity" label="当前库存" width="98"/>
@@ -146,13 +166,13 @@ onMounted(load)
    </template></el-table-column>
   </el-table>
  </template>
- <template v-if="tab==='ledger'">
+ <template v-if="tab==='ledger'&&!error">
   <el-table :data="entries" empty-text="暂无库存流水">
    <el-table-column prop="id" label="流水 ID" width="90"/>
    <el-table-column label="入账时间" width="170"><template #default="{row}">{{dateText(row.createdAt)}}</template></el-table-column>
    <el-table-column prop="name" label="物资名称" min-width="145"/>
    <el-table-column label="仓库" min-width="124"><template #default="{row}">{{nameOf(houses,row.warehouseId)}}</template></el-table-column>
-   <el-table-column label="来源单据" min-width="110"><template #default="{row}">{{row.sourceType==='INBOUND'?'入库':'出库'}} #{{row.sourceId}}</template></el-table-column>
+   <el-table-column label="来源单据" min-width="110"><template #default="{row}">{{sourceName(row)}} #{{row.sourceId}}</template></el-table-column>
    <el-table-column label="变动量" width="100"><template #default="{row}"><el-tag :type="row.delta>0?'success':'warning'">{{row.delta>0?'+':''}}{{row.delta}}</el-tag></template></el-table-column>
    <el-table-column prop="actorId" label="操作人 ID" width="110"/>
   </el-table>
@@ -160,15 +180,20 @@ onMounted(load)
  </template>
  <template v-if="tab==='balance'&&!error&&!loading">
   <el-alert :type="discrepancies?'warning':'success'" :title="'共核对 '+balances.length+' 种物资，发现 '+discrepancies+' 项差异'" :closable="false"/>
-  <el-table :data="balances" empty-text="暂无对账记录">
+  <div class="tools reconciliation">
+   <el-input v-model.trim="balanceQuery" clearable :prefix-icon="Search" placeholder="在对账结果中查找物资" @input="balancePage=1"/>
+   <el-switch v-model="onlyMismatch" active-text="只看差异" @change="balancePage=1"/>
+  </div>
+  <el-table :data="checked.slice((balancePage-1)*20,balancePage*20)" :empty-text="onlyMismatch?'未找到匹配的差异':'暂无匹配的对账记录'">
    <el-table-column prop="name" label="物资名称" min-width="146"/>
    <el-table-column prop="opening" label="期初库存" min-width="96"/>
    <el-table-column prop="delta" label="累计变动" min-width="96"/>
    <el-table-column prop="expected" label="应有库存" min-width="96"/>
    <el-table-column prop="actual" label="当前库存" min-width="96"/>
    <el-table-column label="核对结果" width="106"><template #default="{row}"><el-tag :type="row.expected===row.actual?'success':'danger'">{{row.expected===row.actual?'一致':'差异 '+(row.actual-row.expected)}}</el-tag></template></el-table-column>
-   <el-table-column label="操作"><template #default="{row}"><el-button link type="primary" @click="ledger(row.id)">流水</el-button></template></el-table-column>
+   <el-table-column label="操作" fixed="right" width="80"><template #default="{row}"><el-button link type="primary" @click="ledger(row.id)">流水</el-button></template></el-table-column>
   </el-table>
+  <PageFooter :total="checked.length" :current="balancePage" @change="balancePage=$event"/>
  </template>
  <el-dialog v-model="dialog" width="460px" :title="form.id?'编辑物资':'新增物资'">
   <el-form label-position="top">
@@ -182,3 +207,24 @@ onMounted(load)
  </el-dialog>
 </section>
 </template>
+<style scoped>
+.stock-book{font-variant-numeric:tabular-nums}
+.stock-book .el-radio-group{margin-right:auto;row-gap:6px}
+.stock-book .tools>.el-button+.el-button{margin-left:0}
+.totals{display:grid;grid-template-columns:repeat(4,1fr);margin:0 0 22px;gap:10px}
+.totals div{padding:15px 18px;background:#f3f7f8;border-radius:10px}
+.totals div:first-child{background:#087f73;color:white}
+.totals dt{font-size:13px;opacity:.9}
+.totals dd{margin:6px 0 0;font:600 26px system-ui}
+.totals div:nth-child(3) dd{color:#9d5c0c}
+.totals div:last-child dd{color:#b4423c}
+.code{display:block;color:#647d86;font:12px/1.6 monospace}
+.stock-book b{color:#143342}
+.reconciliation{margin-top:18px}
+@media(max-width:700px){
+ .totals{grid-template-columns:1fr 1fr}
+ .totals div{padding:10px 14px}
+ .stock-book :deep(.el-radio-button__inner){padding:9px 7px;font-size:12px}
+ .stock-book .tools .el-input{max-width:none}
+}
+</style>

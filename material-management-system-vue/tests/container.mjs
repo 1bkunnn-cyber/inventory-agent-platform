@@ -57,6 +57,15 @@ async function check(username, width) {
       const alerts = await read('warehouses/alerts', () => page.getByText('历史告警').click())
       assert.ok(Array.isArray(alerts))
       await page.getByText(/告警处理时的快照/).waitFor()
+      const [materials, movements] = await Promise.all([
+        read('materials', () => page.locator('aside').getByText('库存分析').click()),
+        read('material-outbounds', () => {})
+      ])
+      assert.ok(materials.length && Array.isArray(movements))
+      await page.getByText('补货清单 · ' + materials.length + ' 项', {exact:true}).waitFor()
+      await page.getByLabel('查找物资').fill(materials[0].materialNumber)
+      await page.locator('.analysis article').filter({hasText:materials[0].materialNumber}).first().waitFor()
+      await page.getByLabel('目标覆盖天数').selectOption('14')
     } else {
       await page.getByRole('button', { name:'菜单' }).click()
       assert.equal(await page.locator('aside').getByText('库存台账').count(), 0)

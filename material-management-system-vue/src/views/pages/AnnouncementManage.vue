@@ -3,15 +3,17 @@
   <div class="announcement-manage">
 
     <!-- 内容区域 -->
-    <div class="content">
+    <div class="content directory panel">
+      <h2>公告发布 <small>{{ directoryRows.length }} / {{ announcementList.length }}</small></h2>
 
       <!-- 操作栏 -->
       <div class="operation-bar">
+        <el-input clearable v-model="directoryTerm" placeholder="搜索标题或正文" aria-label="搜索公告发布" />
         <el-button type="primary" @click="openAddDialog">添加公告</el-button>
       </div>
 
       <!-- 公告列表 -->
-      <el-table :data="announcementList" style="width: 100%" border>
+      <el-table :data="directoryRows" style="width: 100%" border>
         <el-table-column prop="id" label="ID" width="100" />
         <el-table-column prop="title" label="标题" width="300" />
         <el-table-column prop="content" label="内容" show-overflow-tooltip />
@@ -64,6 +66,15 @@
 </template>
 
 <script setup lang="ts">
+import { computed as deriveRows } from 'vue'
+const directoryTerm = ref('')
+const directoryRows = deriveRows(() => {
+  const term = directoryTerm.value.trim().toLowerCase()
+  return term ? announcementList.value.filter(row =>
+    [row.id, row.title, row.content].some(value => String(value ?? '').toLowerCase().includes(term))
+  ) : announcementList.value
+})
+
 import { ref, onMounted } from 'vue';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
 import { useAnnouncementStore, announcementFields, type Announcement } from '@/stores/announcement';

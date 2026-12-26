@@ -135,6 +135,7 @@ demo/trial.sql
 demo/ui.cjs
 demo/verify.py
 docs/acceptance.md
+docs/analysis-v23.png
 docs/flow-v22.png
 docs/agent-runtime.md
 docs/agent-tools.md

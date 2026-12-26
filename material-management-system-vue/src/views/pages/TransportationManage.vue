@@ -1,12 +1,14 @@
 <template>
   <div class="transportation-manage">
-    <div class="content">
+    <div class="content directory panel">
+      <h2>运输调度 <small>{{ directoryRows.length }} / {{ transportationList.length }}</small></h2>
       <div class="operation-bar">
+        <el-input clearable v-model="directoryTerm" placeholder="搜索任务ID或目的地" aria-label="搜索运输调度" />
         <el-button type="primary" :icon="Plus" @click="openAddDialog">添加运输任务</el-button>
       </div>
       <div class="card-list" v-loading="loading">
         <div
-          v-for="item in transportationList"
+          v-for="item in directoryRows"
           :key="item.id"
           class="task-card"
         >
@@ -47,7 +49,7 @@
             <el-button type="danger" size="small" :icon="Delete" text @click="handleDeleteTransportation(item.id)">删除</el-button>
           </div>
         </div>
-        <el-empty v-if="!loading && !transportationList.length" description="暂无运输任务" />
+        <el-empty v-if="!loading && !directoryRows.length" description="暂无匹配的运输任务" />
       </div>
     </div>
 
@@ -111,6 +113,15 @@
 </template>
 
 <script setup lang="ts">
+import { computed as deriveRows } from 'vue'
+const directoryTerm = ref('')
+const directoryRows = deriveRows(() => {
+  const term = directoryTerm.value.trim().toLowerCase()
+  return term ? transportationList.value.filter(row =>
+    [row.id, row.destination].some(value => String(value ?? '').toLowerCase().includes(term))
+  ) : transportationList.value
+})
+
 import { ref, onMounted } from 'vue';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
 import { Plus, Edit, Delete } from '@element-plus/icons-vue';

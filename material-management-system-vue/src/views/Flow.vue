@@ -425,11 +425,12 @@ function publish(){
 <fieldset v-if="tenant" :disabled="busy">
 <template v-if="kb">
 <section class="panel">
+<h3>{{matches?'检索结果':'制度与流程'}} · {{(matches||data.documents||[]).length}} 篇</h3>
 <form @submit.prevent="guard(async()=>matches=await request('@search?q='+encodeURIComponent(q)))"><input required v-model.trim="q" placeholder="搜索团队制度和流程"><button class="primary">检索</button><button type="button" @click="matches=null;q=''">全部文档</button></form>
 <article v-for="x in matches||data.documents" :key="x.id">
 <b>{{x.title}}</b> <small>{{x.source||'版本 '+x.revision}} {{x.restricted?' · 受限':''}} {{x.score!=null?'相关度 '+x.score:''}}</small>
 <p>{{x.text||x.body}}</p><button v-if="admin&&!matches" @click="article={...x}">编辑</button> <button v-if="admin&&!matches" @click="archive(x)">撤下</button></article>
-<p v-if="!(matches||data.documents)?.length">暂无文档</p>
+<p v-if="!(matches||data.documents)?.length">{{matches?'没有匹配的文档，请缩短关键词或查看全部文档。':'暂无文档'}}</p>
 </section>
 <section class="panel" v-if="admin"><h3>{{article.id?'修订文档':'新建文档'}}</h3>
 <form class="stack" @submit.prevent="save('@documents',article)">
@@ -453,6 +454,7 @@ function publish(){
 <InvestigationReport :plan="plan"/>
 </article></details>
 <h3>工作流编排</h3>
+<p class="guide">{{admin?'选择版本后编辑节点。发布前请检查工具和审批步骤。':'选择已发布的流程，查看每一步需要的工具。'}}</p>
 <select aria-label="工作流" :value="workflow" @change="choose(data.workflows[$event.target.selectedIndex])"><option v-for="w in data.workflows" :value="w.id">{{w.name}} · v{{w.version}}</option></select>
 <WorkflowMap v-if="graph.nodes.length" :items="graph.nodes" :labels="tools" :editable="admin" @change="rewire"/>
 <p v-if="graphError" role="alert">{{graphError}}</p>
@@ -616,6 +618,7 @@ function publish(){
 <button class="primary" :disabled="studio&&!active||!studio&&f.type==='STOCK'&&!!pending">{{studio?'运行工作流':'提交审批'}}</button></form>
 <template v-if="studio">
 <h3>运行记录</h3>
+<div v-if="current" class="run-status"><span>运行 #{{current.id}}</span><b>{{state[current.status]||current.status}}</b></div>
 <select v-if="data.runs?.length" v-model="current" aria-label="运行记录"><option v-for="r in data.runs" :value="r">{{state[r.status]}} · {{r.message}}</option></select>
 <article v-if="current">
 <b>{{current.workflowId}} · v{{current.version}} · {{state[current.status]}}</b>
@@ -630,13 +633,15 @@ function publish(){
 <div class="bar" v-if="current.status==='WAITING_CONFIRMATION'">
 <button class="primary" @click="save('@runs/'+current.id+'/confirm',{})">确认创建单据</button><button @click="save('@runs/'+current.id+'/cancel',{})">取消</button></div>
 <router-link v-if="current.orderId" to="/flow">查看业务单据 #{{current.orderId}} →</router-link>
-</article><p v-else>运行后可在这里查看各步骤结果，确认草稿后才会提交单据。</p>
+</article><p v-else class="guide">运行后可在这里查看各步骤结果，确认草稿后才会提交单据。</p>
 </template></section>
 <section class="panel" v-if="lead&&tab==='resources'"><h3>新增资源</h3><form class="stack" @submit.prevent="save('resources',resource)"><input required placeholder="资源名称" v-model.trim="resource.name"><select aria-label="资源类型" v-model="resource.kind"><option value="STOCK">库存</option><option value="ROOM">空间</option></select><label>总量 <input required type="number" min="1" v-model.number="resource.total"></label><button class="primary">添加资源</button></form></section>
 <section class="panel" v-if="admin&&tab==='members'"><h3>配置成员</h3><form class="stack" @submit.prevent="save('members',member)"><input required type="number" min="1" placeholder="用户 ID" v-model.number="member.userId"><input required placeholder="部门" v-model.trim="member.org"><select aria-label="团队角色" v-model="member.role"><option v-for="(label,r) in roles" :value="r">{{label}}</option></select><button class="primary">保存成员</button></form></section>
 </template></fieldset></div>
 </template>
 <style scoped>
+.guide{font-size:13px;color:#516b7c;line-height:1.65}
+.run-status{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;background:#edf7f6;color:#155956;padding:12px;border-radius:10px;margin-bottom:12px;font-size:13px}
 .research{border-bottom:1px solid #d8e2ee;padding:0 0 16px;margin-bottom:18px}
 .research summary{color:#2156ac;cursor:pointer;font-weight:600}
 .research form{margin:16px 0}

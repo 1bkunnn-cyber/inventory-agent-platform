@@ -10,6 +10,11 @@ const forceModel=ref(false)
 const manager=useUserStore().user.role==='MANAGER'
 const route=useRoute(),router=useRouter()
 const runs=ref([]),current=ref(null),input=ref(''),busy=ref(false),error=ref('')
+const keyword=ref('')
+const visibleRuns=computed(()=>{
+ const q=keyword.value.trim().toLowerCase()
+ return q?runs.value.filter(r=>[r.message,statuses[r.status]||r.status].some(v=>v?.toLowerCase().includes(q))):runs.value
+})
 const panel=ref('对话'),tab=ref('证据'),stream=ref(''),feed=ref(),editor=ref()
 const active=computed(()=>current.value?.status==='RUNNING')
 const waiting=computed(()=>current.value?.status==='WAITING_CONFIRMATION')
@@ -122,14 +127,16 @@ onMounted(()=>{
 <template>
 <div class="agent">
  <nav>
-  <button v-for="item in ['历史','对话','资料']" :key="item" :class="{selected:panel===item}" @click="panel=item">{{item}}</button>
+  <button v-for="item in ['历史','对话','资料']" :key="item" :aria-pressed="panel===item" :class="{selected:panel===item}" @click="panel=item">{{item}}</button>
  </nav>
  <section class="panel history" :class="{shown:panel==='历史'}">
   <el-button :icon="Plus" :disabled="busy" @click="fresh">新对话</el-button>
   <h4>历史记录 <el-button link :icon="Refresh" aria-label="刷新历史" :disabled="busy||active" @click="runAction('list')"/></h4>
+  <input class="filter" type="search" aria-label="筛选已加载的对话" v-model="keyword" placeholder="搜索问题或状态">
   <p v-if="!busy&&!runs.length">暂无记录</p>
+  <p v-else-if="!visibleRuns.length&&!busy" role="status">没有匹配的对话。<el-button link type="primary" @click="keyword=''">清空筛选</el-button></p>
   <div class="list">
-   <button v-for="r in runs" :key="r.id" :disabled="busy" :class="{selected:r.id===current?.id}" @click="runAction('open',r)">
+   <button v-for="r in visibleRuns" :key="r.id" :title="r.message" :disabled="busy" :class="{selected:r.id===current?.id}" @click="runAction('open',r)">
     <strong>{{r.message}}</strong>
     <small>{{timestamp(r.createdAt)}} · {{statuses[r.status]||r.status}}</small>
    </button>
@@ -200,24 +207,27 @@ p{font-size:14px}
 .list,.feed{overflow:auto;scrollbar-width:thin;flex:1}
 .list button{display:block;width:100%;text-align:left;border-radius:9px;padding:12px 9px;margin-bottom:4px}
 .list strong{font-weight:500;display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-bottom:6px}
-button.selected,.list button:hover,.intro button:hover{background:#edf4ff;color:#225add}
+.filter{font:inherit;min-width:0;padding:10px 12px;border:1px solid #d4e3e1;border-radius:9px;margin-bottom:12px;background:#f6faf9;color:inherit}
+.filter:focus-visible{outline:2px solid #087f73}
+.agent button.selected,.list button:hover,.intro button:hover{background:#e4f5f1;color:#066458}
+.list button.selected{box-shadow:inset 3px 0 #087f73}
 .top{border-bottom:1px solid #e7edf6;padding-bottom:14px;gap:8px}
 .top b{margin-right:auto}
-.top .el-icon{font-size:21px;color:#265ee8}
+.top .el-icon{font-size:21px;color:#087f73}
 .feed{padding:15px 5px}
 .intro{text-align:center;padding:clamp(20px,9vh,112px) 4px 15px}
-.intro>.el-icon{font-size:34px;background:#eaf2ff;color:#265ee8;border-radius:19px;padding:16px}
-.intro button{border:1px solid #dae5f7;border-radius:20px;margin:5px;padding:9px 13px;color:#34578b}
-.bubble{background:#eaf2ff;padding:12px 16px;max-width:82%;width:fit-content;margin:18px 0 18px auto;border-radius:16px 4px 16px 16px;line-height:1.7;white-space:pre-wrap}
+.intro>.el-icon{font-size:34px;background:#e6f6f2;color:#087f73;border-radius:19px;padding:16px}
+.intro button:not(.el-button){border:1px solid #c9dfdb;border-radius:20px;margin:5px;padding:9px 13px;color:#07695e}
+.bubble{background:#e6f6f2;padding:12px 16px;max-width:82%;width:fit-content;margin:18px 0 18px auto;border-radius:16px 4px 16px 16px;line-height:1.7;white-space:pre-wrap}
 .answer{white-space:pre-wrap;line-height:1.85;margin:12px 0}
-article .record,article a{font-size:13px;color:#265ee8}
-details,.draft{background:#f6f8fc;border-radius:10px;padding:13px;margin:9px 0;line-height:1.7}
-summary{cursor:pointer;color:#425e88}
-.step{border-left:2px solid #cedcf6;padding-left:12px;margin-top:14px}
+article .record,article a{font-size:13px;color:#087f73}
+details,.draft{background:#f3f8f7;border-radius:10px;padding:13px;margin:9px 0;line-height:1.7}
+summary{cursor:pointer;color:#165d56}
+.step{border-left:2px solid #8ecfc4;padding-left:12px;margin-top:14px}
 .draft{background:#fff6e7}
 .draft small{display:block;margin-bottom:9px}
-.composer{border:1px solid #ccd9ef;padding:12px;border-radius:13px;margin-top:12px}
-.composer:focus-within{border-color:#427af7}
+.composer{border:1px solid #cddedc;padding:12px;border-radius:13px;margin-top:12px}
+.composer:focus-within{border-color:#087f73;box-shadow:0 0 0 3px #087f7312}
 textarea{border:none;outline:none;resize:none;width:100%;font:inherit;line-height:1.6;color:inherit}
 @media(max-width:1100px){
  .agent{display:flex;flex-direction:column;height:calc(100dvh - 118px);gap:10px;min-height:470px}
@@ -225,7 +235,7 @@ textarea{border:none;outline:none;resize:none;width:100%;font:inherit;line-heigh
  .agent>section.shown{display:flex;flex:1;padding:13px}
  nav{display:flex;gap:5px}
  nav button{padding:8px 14px;border-radius:7px}
- nav button.selected{background:#2461e7;color:white}
+ .agent nav button.selected{background:#087f73;color:white}
  .mobile{display:inline-flex}
  .top{flex-wrap:wrap}
  .top .el-button{margin:0}
