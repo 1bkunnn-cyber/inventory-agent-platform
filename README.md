@@ -1,16 +1,27 @@
 # FlowMind · 企业资源与服务工作流平台
 
-[V21 交付与灾备实测](docs/flow-v21.md) · [部署预检](docs/deploy-v21.md) · [源码验包](docs/release-v21.md) · [Agent 业务评测](docs/agent-value.md)
-
 [![持续集成](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/1bkunnn-cyber/inventory-agent-platform/actions/workflows/verify.yml)
 
-FlowMind 将资源领用、会议室预约、采购和服务工单放入同一套租户权限、单据和事件机制。Studio 支持发布、回滚工作流，按当前身份检索制度、查看业务证据并生成待确认草稿。规划器按观测分派库存、运营和知识查询，复核结果控制是否继续生成草稿。异步任务由多个实例竞争领取，可从检查点恢复。
+FlowMind 帮助团队管理物资领用、实物盘点、采购、会议室预约和服务工单。员工发起申请，主管分批发放，另一位管理员复核盘点差异。Agent Studio 将制度检索和业务查询编排成可执行的流程，生成的单据草稿需本人确认。
 
-## 交付与试用
+[业务与故障演示](docs/business-demo.md) · [团队试用](docs/deploy-v21.md) · [源码验包](docs/release-v21.md) · [Agent 评测](docs/agent-value.md) · [架构决策](docs/flowmind/design.md)
 
-[V20 单据分页、异步恢复与监控实测](docs/flow-v20.md) · 已有 V19 数据卷请先执行 `demo/V20__paging.sql`。
+![协同中心主管视图，使用本地测试数据展示分批发放进度](docs/flow-v22.png)
 
-[V19 团队试用、邀请码、成员撤权与复现](docs/flow-v19.md) · [分批领用、空库试用、迁移回退与实测](docs/flow-v18.md)。下方默认命令会导入公开演示账号，团队试用请使用独立项目和试用覆盖文件。
+## V22 · 从一张领用单验证库存一致性
+
+| 场景 | 可以独立验证的结果 | 复验入口 |
+| --- | --- | --- |
+| 发货成功后断网 | 只读回执可确认提交。原请求重放不重复扣库，同一请求号改数量返回 409 | [断连与跨实例恢复](ops/recovery_probe.py) |
+| 盘点期间继续发货 | 旧盘点失效。期初 40、发出 3、盘亏 2，复核后库存 35，领用记录仍为 3 | [并发审批与事务回滚](ops/count_probe.py) |
+| 数据库写入失败 | 由告警定位复核日志，点击 Trace ID 追到 JDBC。成功重试后核对恢复通知 | [告警联动](docs/trace-alerts.md) · [访问隔离与留存](docs/trace-storage.md) |
+| 自定义工作流 | 拖线编排依赖，检查循环与草稿位置，发布后查看执行记录 | [画布](material-management-system-vue/src/views/WorkflowMap.vue) · [执行机制](docs/flow-harness.md) |
+
+主分支徽章对应 [GitHub Actions](.github/workflows/verify.yml) 的构建、测试及容器验收。上表中的断网、盘点故障注入和完整追踪栈另在 Windows 隔离环境运行，使用合成数据。复现命令与预期输出见[实操手册](docs/business-demo.md)。盲盘录数页隐藏账面数量，已有台账权限仍然有效。
+
+## 快速开始
+
+**团队试用**请先按[试用部署指南](docs/deploy-v21.md)创建独立项目和空卷，通过[邀请码](docs/flow-v19.md)注册。下方命令会加载公开账号和示例数据，仅供本机演示。
 
 解压经过校验的源码包，准备 Python 3.10+ 和 Docker Compose v2.24+，在独立演示环境执行以下命令。首次构建需要联网。无需下载大模型。
 
@@ -19,7 +30,19 @@ python ops/deliver.py up
 python ops/deliver.py accept
 ```
 
-访问 [本机工作台](http://127.0.0.1:25173/login)。验收命令会写入独立演示租户。详见[业务操作](docs/business-demo.md)、[服务告警与排障](docs/service-health.md)、[交付与回退](docs/delivery.md)。
+访问 [本机工作台](http://127.0.0.1:25173/login)，在两个浏览器会话中分别登录 `staff` 和 `manager`，演示密码均为 `Demo2026!`。验收会写入独立演示租户。结束后运行 `python ops/deliver.py stop`，保留数据卷。
+
+**已有数据卷**先停写并备份。V21 升级需执行 [V22 盘点迁移](demo/V22__count.sql)，有盘点历史时[降级保护](demo/U22__count.sql)会拒绝删除数据。升级旧版本请先按下文补齐前置迁移。
+
+## 技术与验收索引
+
+Java 21 · Spring Boot · Spring Cloud Gateway · MySQL · Redis · Nacos · Vue 3 · Vue Flow · Dagre · MCP · pgvector
+
+- **业务与数据**　[分批履约](docs/flow-v18.md) · [团队授权](docs/flow-v19.md) · [分页与异步恢复](docs/flow-v20.md) · [数据库灾备](docs/flow-v21.md)
+- **运行与维护**　[服务排障](docs/service-health.md) · [交付与回退](docs/delivery.md) · [双副本切换](docs/deployment.md)
+
+<details>
+<summary>展开 Agent、调度、示范中心及本地开发说明</summary>
 
 
 [动态工具库](material-management-system-app/docs/agent-runtime.md) · [跨业务评测](ai/eval/reviewer_extended.md) · [反馈规划与插件运行时](docs/flowmind/feedback-runtime.md) · [小模型与协作验收](docs/flowmind/small-model.md) · [采购协作与双模型验收](docs/flowmind/team-acceptance.md) · [演示与验收](docs/flowmind/acceptance.md) · [架构决策](docs/flowmind/design.md) · [业务与并发](docs/flow-domain.md) · [Agent 与 Harness](docs/flow-harness.md) · [前端操作](docs/flow-web.md)
@@ -37,7 +60,7 @@ logs/mcp-env/Scripts/python.exe -m pip install -r ai/mcp/requirements.txt
 ./demo/start.ps1
 ```
 
-已有 V14 的 Compose 数据卷需先备份数据库，按顺序在 portfolio 库执行 `demo/V15__fair.sql` 、`demo/V16__mcp.sql` 、`demo/V17__routes.sql` 、`demo/V18__fulfillment.sql` 、`demo/V19__access.sql` 和 `demo/V20__paging.sql`。本地启动脚本自动迁移。使用 `python ops/external_mcp_smoke.py --base http://127.0.0.1:19999/api` 验证本地授权、发现、报价、仓库鉴权和审计。
+已有 V14 的 Compose 数据卷需先备份数据库，按顺序在 portfolio 库执行 `demo/V15__fair.sql`、`demo/V16__mcp.sql`、`demo/V17__routes.sql`、`demo/V18__fulfillment.sql`、`demo/V19__access.sql`、`demo/V20__paging.sql` 和 `demo/V22__count.sql`。本地启动脚本自动迁移。使用 `python ops/external_mcp_smoke.py --base http://127.0.0.1:19999/api` 验证本地授权、发现、报价、仓库鉴权和审计。
 
 [轻量决策实验](material-management-system-app/docs/planning-feedback.md)可用 `python ai/eval/planning_bandit.py` 复现。探索策略默认关闭。
 
@@ -45,13 +68,9 @@ logs/mcp-env/Scripts/python.exe -m pip install -r ai/mcp/requirements.txt
 
 平台覆盖物资领用、审批出库、库存对账和低库存告警。员工可以通过对话查询库存、查阅操作手册并生成领用草稿。主管可以追查账差、查看流水证据和补货建议。提交申请需要本人确认，审批通过后才扣减库存。
 
-Java 21 · Spring Boot · Spring Cloud Gateway · MySQL · Redis · Nacos · Vue 3 · MCP · pgvector
-
 [助手运行机制](docs/agent-runtime.md) · [工具与权限](docs/agent-tools.md) · [评测方法](ai/eval/README.md) · [工程设计与验收数据](docs/portfolio.md) · [MySQL 优化对照](docs/sql-performance.md) · [缓存与消息语义](docs/messaging.md) · [早期死锁复盘](docs/acceptance.md)
 
-![库存工作台](docs/workspace.png)
-
-## 演示
+## Windows 示范中心演示
 
 打开 [本机工作台](http://127.0.0.1:15173/login)。使用两个独立浏览器配置或一个隐私窗口，分别登录 staff 和 manager。合成账号密码均为 Demo2026!，仅用于本地演示。
 
@@ -59,8 +78,6 @@ Java 21 · Spring Boot · Spring Cloud Gateway · MySQL · Redis · Nacos · Vue
 2. 管理员搜索申请原因并通过。申请人禁止自审。审批在同一事务中更新余额、生成出库单和流水。
 3. 打开库存台账，查看流水、库存对账和历史告警。告警异步产生，显示消费时余额。
 4. [运行监控](http://127.0.0.1:13000/d/mms-ops) 展示服务健康、P95、缓存、事件、连接池与 JVM 指标。
-
-![库存对账](docs/reconciliation.png)
 
 ## Windows 本地启动
 
@@ -140,6 +157,8 @@ pwsh -File demo/start.ps1 -SkipBuild -Monitor
 ~~~
 
 JMeter 使用 5.6.3，设置 JMETER_HOME 后在单独的验收实例上运行 python ops/load/run.py。实测使用 -MaterialQps 180。压测与故障演练不要同时运行。详见 [数据与限制说明](docs/portfolio.md)。
+
+</details>
 
 ## 维护与安全
 

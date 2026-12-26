@@ -10,7 +10,7 @@ const {output}=await build({
 const assets=new Map(output.map(entry=>['/'+entry.fileName,entry.code??entry.source]))
 const browser=await chromium.launch(process.env.BROWSER_PATH
   ? {executablePath:process.env.BROWSER_PATH}
-  : {channel:process.platform==='win32'?'msedge':'chrome'})
+  : {channel:process.platform==='win32'?'msedge':'chrome',args:process.env.FLOW_SCREENSHOTS==='1'?['--disable-gpu']:[]})
 const material={id:3, name:'测试手套',materialNumber:'M003',quantity:5,lowStock:true,typeId:1,warehouseId:1,typeName:'防护',warehouseName:'临时仓库'}
 const application={id:9,materialId:3,materialName:material.name,quantity:4,status:'待审核',applicantId:2,applicantName:'模拟员工',createTime:'2026-03-08T08:00:00'}
 const errors=[]
@@ -25,6 +25,7 @@ async function run(role,width){
  const manager=role==='MANAGER'
  const stock={id:8,title:'分批领用',type:'STOCK',ownerId:2,resourceId:3,quantity:6,fulfilled:2,status:'APPROVED',version:3}
  const commands=[]
+ const counts=[{id:21,resourceId:3,counterId:2,status:'PENDING',counted:4,bookTotal:5,bookReserved:0,note:'复盘核验'}]
  let failPage=true,releaseSlow
  const slow=new Promise(resolve=>releaseSlow=resolve)
  let releaseTeam
@@ -57,6 +58,10 @@ async function run(role,width){
      if(revoked&&path==='/api/flow/1/members')return route.fulfill({status:403,json:{}})
      const report={goal:'核查库存',answer:'库存不足',steps:1,mode:'offline',modelCalls:0,status:'needs_review',stopReason:'step_budget',review:'请补充制度',trace:[{agent:'inventory',action:'availability',source:'tenant',observation:'余量为零'}],evidence:[{id:'E1',tool:'availability',content:'零库存'}]}
      if(path.endsWith('/plan'))return route.fulfill({json:report})
+     if(path==='/api/flow/1/commands/receipt'){
+       assert.deepEqual(req.postDataJSON(),commands[0])
+       return route.fulfill({json:width===375?{status:'UNKNOWN'}:{status:'COMMITTED',auditId:42,documentId:8,action:'COMPLETE',version:4}})
+     }
      if(path==='/api/flow/1/documents/8/actions'){
        const body=req.postDataJSON()
        commands.push(body)
@@ -68,7 +73,24 @@ async function run(role,width){
        return route.fulfill({json:stock})
      }
      if(path==='/api/flow/1/resources/3/ledger'){
-       return route.fulfill({json:{balance:{id:3,opening:9,total:5,expected:5,reserved:0,expectedReserved:0},entries:[{id:11,documentId:8,delta:-2,version:4}]}})
+       const adjusted=counts.some(c=>c.status==='APPROVED')
+       return route.fulfill({json:{balance:{id:3,opening:9,total:adjusted?4:5,expected:adjusted?4:5,reserved:0,expectedReserved:0},entries:[{id:11,documentId:8,delta:-2,version:4}],adjustments:adjusted?[{id:9,countId:21,delta:-1,postedAt:'2026-12-25'}]:[]}})
+     }
+     if(path==='/api/flow/1/counts')return route.fulfill({json:counts})
+     if(path==='/api/flow/1/resources/3/counts'){
+       assert.ok(req.postDataJSON().requestId)
+       counts.unshift({id:22,resourceId:3,counterId:1,status:'OPEN'})
+       return route.fulfill({json:counts[0]})
+     }
+     if(path==='/api/flow/1/counts/22'){
+       assert.deepEqual(req.postDataJSON(),{action:'SUBMIT',counted:0,note:'货架已空'})
+       Object.assign(counts[0],{counted:0,note:'货架已空',status:'PENDING',bookTotal:5,bookReserved:0})
+       return route.fulfill({json:counts[0]})
+     }
+     if(path==='/api/flow/1/counts/21'){
+       assert.deepEqual(req.postDataJSON(),{action:'APPROVE'})
+       Object.assign(counts[1],{status:'APPROVED',reviewerId:1})
+       return route.fulfill({json:counts[1]})
      }
      const fixtures={
        resources:[{id:3,kind:'STOCK',name:'演示手套',total:9-stock.fulfilled,reserved:stock.status==='CANCELLED'?0:6-stock.fulfilled}],
@@ -166,6 +188,13 @@ async function run(role,width){
  await page.goto('http://workspace.test/login')
  assert.equal(await page.title(),'FlowMind · 智能业务协同平台')
  await page.locator('.login strong').filter({hasText:'FlowMind'}).waitFor()
+ async function capture(scene){
+  if(process.env.FLOW_SCREENSHOTS==='1'&&manager){
+   await page.waitForTimeout(400)
+   await page.screenshot({path:'../logs/'+scene+'-'+width+'.png',timeout:15000,fullPage:true})
+  }
+ }
+ await capture('login')
  await page.getByPlaceholder('请输入用户名').fill(account.username)
  await page.getByPlaceholder('请输入密码').fill('fixture-only')
  await button('登录').click()
@@ -173,6 +202,11 @@ async function run(role,width){
  assert.equal((await page.locator('aside strong').innerText()).trim(),'FlowMind')
  await page.locator('.cards b').first().getByText('21').waitFor()
  await fits()
+ await capture('dashboard')
+ await page.keyboard.press('Control+k')
+ await page.getByLabel('搜索页面').fill('协同')
+ assert.equal(await page.locator('.finder nav a').count(),1)
+ await page.keyboard.press('Escape')
  await navigate('领用申请')
  await button(manager?'审核':'编辑').waitFor()
  await fits()
@@ -249,6 +283,7 @@ async function run(role,width){
  }
  await fits()
  await navigate('协同中心')
+ await capture('flow')
  const searchDocs=page.getByLabel('搜索单据')
  await searchDocs.fill('翻页')
  await button('全部 21').waitFor()
@@ -296,11 +331,15 @@ async function run(role,width){
    await button('确认发放').click()
    await button('重试原请求').waitFor()
    await page.reload()
-   await button('重试原请求').click()
+   await button('只查回执').click()
+   if(width===375){
+     await page.getByText(/暂未查到提交记录/).waitFor()
+     await button('重试原请求').click()
+   }else await page.getByText(/审计 #42/).waitFor()
    await button('重试原请求').waitFor({state:'hidden'})
-   assert.equal(commands.length,2)
+   assert.equal(commands.length,width===375?2:1)
    assert.ok(commands[0].requestId)
-   assert.deepEqual(commands[0],commands[1])
+   if(width===375)assert.deepEqual(commands[0],commands[1])
    assert.equal(commands[0].quantity,2)
    assert.equal(commands[0].version,3)
    await item.getByText('已发放 4 / 6').waitFor()
@@ -313,9 +352,29 @@ async function run(role,width){
  await button('资源台账').click()
  if(manager){
    await button('库存对账').click()
-   await page.getByText('账实一致').waitFor()
+   await page.getByText(/系统账与流水一致/).waitFor()
    await page.getByText(/流水 #11/).waitFor()
- }else assert.equal(await button('库存对账').count(),0)
+   await button('实物盘点').click()
+   await page.getByLabel('盘点物资').selectOption('3')
+   await button('开始盘点').click()
+   await page.getByLabel('实盘数量').waitFor()
+   assert.doesNotMatch(await page.locator('section[aria-label="实物盘点"]').innerText(),/账面|预留 \d|复盘核验/)
+   await page.getByLabel('实盘数量').fill('0')
+   assert.equal(await button('提交复核').isDisabled(),true)
+   await page.getByLabel('盘点说明').fill('货架已空')
+   await button('提交复核').click()
+   await page.getByText('差异 -5').waitFor()
+   assert.equal(await button('通过并核账').count(),1)
+   await fits()
+   await button('通过并核账').click()
+   await page.getByText(/复核人 #1/).waitFor()
+   await button('资源台账').click()
+   await button('库存对账').click()
+   await page.getByText(/调账 #9 · 盘点 #21 · -1/).waitFor()
+ }else {
+   assert.equal(await button('库存对账').count(),0)
+   assert.equal(await button('实物盘点').count(),0)
+ }
  if(manager){
    await button('团队成员').click()
    await page.getByText('全租户 · 共 2 人').waitFor()
@@ -358,6 +417,22 @@ async function run(role,width){
  }else assert.equal(await button('团队成员').count(),0)
  await fits()
  await navigate('Agent Studio')
+ await page.locator('.vue-flow__node').first().waitFor()
+ if(manager){
+  await button('＋业务查询').click()
+  const edge=page.locator('.vue-flow__edge-path').first()
+  await edge.waitFor({state:'attached'})
+  assert.ok(await edge.evaluate(path=>path.getTotalLength()>20))
+  await edge.evaluate(path=>path.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})))
+  await page.getByText('2 个节点 · 0 条依赖').waitFor()
+  await page.locator('.vue-flow__handle.source').first().dragTo(page.locator('.vue-flow__handle.target').last())
+  await page.getByText('2 个节点 · 1 条依赖').waitFor()
+  await page.locator('.vue-flow__handle.source').last().dragTo(page.locator('.vue-flow__handle.target').first())
+  await page.getByText('连接会形成循环，已取消').waitFor()
+  await page.getByText('节点与依赖列表').click()
+  await button('移除').last().click()
+  await page.getByText('节点与依赖列表').click()
+ }else assert.equal(await button('＋业务查询').count(),0)
  await page.getByPlaceholder('描述需要处理的问题').fill('设备故障')
  await button('运行工作流').click()
  await button('确认创建单据').click()

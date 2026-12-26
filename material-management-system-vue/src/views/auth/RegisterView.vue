@@ -1,11 +1,9 @@
-<!-- src/views/auth/Register.vue -->
 <template>
-  <div class="register-container">
-    <el-card class="register-card">
-      <h1>{{ projectStore.getProjectName }}</h1>
-      <h2>注册</h2>
-      <p>注册后请登录，再联系团队管理员加入租户。邀请码只能使用一次。</p>
+  <LoginShell>
+    <h2>注册账号</h2>
+    <p>注册后请登录，再联系团队管理员加入租户。邀请码只能使用一次。</p>
       <el-form
+        label-position="top"
         :model="form"
         :rules="rules"
         ref="formRef"
@@ -14,10 +12,12 @@
         <el-form-item
           v-for="field in userFields"
           :key="field.key"
+          :label="field.label"
           :prop="field.key"
         >
           <el-input
-              v-model="form[field.key]"
+            v-model="form[field.key]"
+            :autocomplete="field.key === 'username' ? 'username' : field.key === 'password' ? 'new-password' : 'off'"
             :type="field.type"
             :placeholder="field.placeholder"
             :prefix-icon="getIcon(field.key)"
@@ -41,8 +41,7 @@
           >
         </el-form-item>
       </el-form>
-    </el-card>
-  </div>
+  </LoginShell>
 </template>
 
 <script setup lang="ts">
@@ -50,12 +49,12 @@ import { ref, computed } from 'vue';
 import { ElMessage, type FormInstance } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { useUserStore, userFields } from '@/stores/user';
-import { useProjectStore } from '@/stores/project/project';
+import LoginShell from './LoginView_Pro.vue';
 import { User, Lock, UserFilled } from '@element-plus/icons-vue';
 
 const router = useRouter();
 const userStore = useUserStore();
-const projectStore = useProjectStore();
+
 
 
 // 动态表单数据
@@ -123,28 +122,8 @@ const onSubmit = async () => {
 </script>
 
 <style scoped>
-.register-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 100vh;
-  background-color: #f5f7fa;
-}
-
-.register-card {
-  width: min(400px, 94vw);
-  padding: 20px;
-}
-
-h1 {
-  text-align: center;
-  margin-bottom: 10px;
-  font-size: 24px;
-  color: #409eff;
-}
-
-h2 {
-  text-align: center;
-  margin-bottom: 20px;
-}
+.el-form-item{margin-bottom:20px}
+.el-form-item:last-child{margin:0}
+.el-form-item:last-child :deep(.el-form-item__content){justify-content:center}
+:deep(.el-form-item__label){color:#243d47;margin-bottom:6px}
 </style>

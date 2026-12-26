@@ -15,7 +15,7 @@ BUILDS = dict(user=".", system=".", material=".", gateway=".", web=".",
 PORTS = dict(web=(25173, 80), prometheus=(29090, 9090), grafana=(23000, 3000))
 VOLUMES = dict(db=("/var/lib/mysql", "db"), redis=("/data", "redis"),
                vector=("/var/lib/postgresql/data", "vector"), system=("/app/uploads", "uploads"))
-SEEDS = {"02-seed.sql": "empty.sql", "08-z-flow-seed.sql": "trial.sql"}
+INIT_FILES = {"02-seed.sql": "empty.sql", "08-z-flow-seed.sql": "trial.sql", "22-count.sql": "V22__count.sql"}
 
 
 class Blocked(Exception):
@@ -75,10 +75,11 @@ def validate(config, project):
             target, source = VOLUMES[name]
             require(mounts.get(target) == source, f"Missing data volume on {name}")
         if name == "db":
-            for target, file in SEEDS.items():
-                require(Path(mounts["/docker-entrypoint-initdb.d/" + target]).resolve() == ROOT / "demo" / file,
-                        "Trial seed mismatch")
-            require("flow_trial_install" in str(health["test"]), "Missing trial marker check")
+            for target, file in INIT_FILES.items():
+                require(Path(mounts.get("/docker-entrypoint-initdb.d/" + target, "")).resolve() == ROOT / "demo" / file,
+                        "Trial initialization mismatch")
+            for table in ("flow_trial_install","flow_stock_count","flow_adjustment"):
+                require(table in str(health["test"]), "Missing trial health check for " + table)
 
     env = {name: svc.get("environment", {}) for name, svc in services.items()}
     db, kb = env["db"]["MYSQL_PASSWORD"], env["vector"]["POSTGRES_PASSWORD"]

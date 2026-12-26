@@ -25,6 +25,27 @@ class RecoveryTests(unittest.TestCase):
     def save(self, data=b"SELECT 1;\n", **changes):
         r.write_archive(io.BytesIO(data), self.path, self.key, self.metadata | changes)
 
+    def test_count_migration_compatibility(self):
+        with patch.object(self.db, "query", return_value="0") as query:
+            self.db.reconcile()
+            self.assertFalse(any("FROM flow_adjustment" in call.args[0] for call in query.call_args_list))
+        with patch.object(self.db, "query", return_value="1") as query:
+            with self.assertRaisesRegex(ValueError, "Incomplete stock count migration"):
+                self.db.reconcile()
+            self.assertEqual(query.call_count, 1)
+
+    def test_reconciliation_rejects_both_sides_of_count_mismatch(self):
+        for table, label in (("flow_stock_count", "count"), ("flow_adjustment", "adjustment")):
+            def query(statement):
+                if "information_schema.tables" in statement:
+                    return "2"
+                if "FROM flow_resource r" in statement:
+                    self.assertIn("sum(a.delta) FROM flow_adjustment", statement)
+                return "1" if statement.startswith("SELECT count(*) FROM " + table) else "0"
+            with self.subTest(table=table), patch.object(self.db, "query", side_effect=query):
+                with self.assertRaisesRegex(ValueError, "Inconsistent " + label):
+                    self.db.reconcile()
+
     def test_multiple_chunks_round_trip(self):
         data = bytes(range(256)) * (2 * r.CHUNK // 256) + b"end\n"
         self.save(data)

@@ -17,7 +17,7 @@ LOCAL = build_opener(ProxyHandler({}))
 
 
 @contextmanager
-def service(module, tmp, env):
+def service(module, tmp, env, agent_args=()):
     jar, = (APP / module / 'target').glob('*-boot.jar')
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -25,7 +25,7 @@ def service(module, tmp, env):
     url = f'http://127.0.0.1:{port}'
     log = tmp / (module + '.log')
     with log.open('wb') as output:
-        process = subprocess.Popen(['java', '-Xmx384m', '-XX:ActiveProcessorCount=2', '-jar', str(jar),
+        process = subprocess.Popen(['java', '-Xmx384m', '-XX:ActiveProcessorCount=2', *agent_args, '-jar', str(jar),
             '--server.address=127.0.0.1', f'--server.port={port}', '--spring.cloud.nacos.discovery.enabled=false',
             '--spring.cloud.sentinel.enabled=false', '--spring.cache.type=none', '--management.health.redis.enabled=false',
             '--management.endpoints.web.exposure.include=health,prometheus','--spring.jpa.hibernate.ddl-auto=none'], cwd=tmp, stdout=output, stderr=subprocess.STDOUT, env=env)
@@ -96,7 +96,15 @@ def verify(tmp, port, password, mutate):
         def login(account):
             return call(api + '/users/login', body=dict(credentials, username=account['username']))[1]['data']['token']
         admin, member = login(owner), login(peer)
-    with service('mms-material-service', tmp, env) as api:
+    if os.getenv('FLOW_TRACE_CHECK')=='1':
+        from trace_probe import traced
+        if os.getenv('FLOW_COUNT_CHECK')!='1':
+            raise ValueError('Enable FLOW_COUNT_CHECK for tracing')
+        material=traced(tmp,env,service)
+    else:
+        material=service('mms-material-service',tmp,env)
+    with material as api:
+        api,live=api if isinstance(api,tuple) else (api,None)
         tenants = api + '/flow/tenants'
         if call(tenants, member)[1]:
             raise RuntimeError('Unexpected automatic team access')
@@ -135,6 +143,9 @@ def verify(tmp, port, password, mutate):
         if os.getenv('FLOW_SKIP_PAGE')!='1':
             import page_probe
             page_probe.measure(base, team, admin, member, peer['id'], mutate, LOCAL, call)
+        if os.getenv('FLOW_COUNT_CHECK')=='1':
+            import count_probe
+            count_probe.verify(api,admin,member,peer['id'],base,call,mutate,live)
         if os.getenv('FLOW_DR_CHECK')=='1':
             import recovery_probe
             canary=recovery_probe.seed(base,admin,member,call)

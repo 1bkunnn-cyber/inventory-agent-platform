@@ -87,6 +87,7 @@ compose.trial.yaml
 compose.yaml
 demo/U18__fulfillment.sql
 demo/U20__paging.sql
+demo/U22__count.sql
 demo/V10__workers.sql
 demo/V11__ledger.sql
 demo/V12__planning.sql
@@ -98,6 +99,7 @@ demo/V17__routes.sql
 demo/V18__fulfillment.sql
 demo/V19__access.sql
 demo/V20__paging.sql
+demo/V22__count.sql
 demo/V2__consistency.sql
 demo/V3__indexes.sql
 demo/V4__events.sql
@@ -133,6 +135,7 @@ demo/trial.sql
 demo/ui.cjs
 demo/verify.py
 docs/acceptance.md
+docs/flow-v22.png
 docs/agent-runtime.md
 docs/agent-tools.md
 docs/agent-value.md
@@ -467,6 +470,7 @@ material-management-system-vue/src/views/AdminFrame.vue
 material-management-system-vue/src/views/Assistant.vue
 material-management-system-vue/src/views/DashboardView.vue
 material-management-system-vue/src/views/Flow.vue
+material-management-system-vue/src/views/WorkflowMap.vue
 material-management-system-vue/src/views/FrontFrame.vue
 material-management-system-vue/src/views/FrontFrame_Pro.vue
 material-management-system-vue/src/views/InvestigationReport.vue
@@ -497,6 +501,7 @@ material-management-system-vue/src/views/pages/VehicleManage.vue
 material-management-system-vue/src/views/pages/WarehouseManage.vue
 material-management-system-vue/tests/container.mjs
 material-management-system-vue/tests/workspace.mjs
+material-management-system-vue/tests/trace.mjs
 material-management-system-vue/vite.config.js
 ops/Backend.Dockerfile
 ops/Web.Dockerfile
@@ -531,6 +536,7 @@ ops/qwen_probe.py
 ops/rag_smoke.py
 ops/recovery.py
 ops/recovery_probe.py
+ops/count_probe.py
 ops/registry_smoke.py
 ops/rules.test.yml
 ops/rules.yml
@@ -546,6 +552,23 @@ ops/test_preflight.py
 ops/test_recovery.py
 ops/test_release.py
 ops/trial_http.py
+ops/trace_probe.py
+ops/trace_storage.py
+ops/trace_demo.py
+ops/trace_live.py
+ops/test_trace_live.py
+ops/alertmanager.production.yml
+ops/trace_agent.py
+ops/trace_acl.py
+ops/trace_alert.py
+ops/trace-alerts.yml
+docs/trace-storage.md
+docs/trace-alerts.md
+ops/trace_report.py
+ops/trace_grafana.py
+ops/trace_collector.py
+ops/test_trace_probe.py
+ops/trace_gateway.py
 ops/trial_invite.py
 ops/verify_release.py
 ops/worker_smoke.py

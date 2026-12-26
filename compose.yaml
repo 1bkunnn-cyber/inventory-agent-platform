@@ -46,8 +46,9 @@ services:
       - ./demo/V18__fulfillment.sql:/docker-entrypoint-initdb.d/19-fulfillment.sql:ro
       - ./demo/V19__access.sql:/docker-entrypoint-initdb.d/20-access.sql:ro
       - ./demo/V20__paging.sql:/docker-entrypoint-initdb.d/21-paging.sql:ro
+      - ./demo/V22__count.sql:/docker-entrypoint-initdb.d/22-count.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM fm_mcp_route_audit LIMIT 1; SELECT version FROM flow_posting LIMIT 1; SELECT revision FROM flow_grant_epoch LIMIT 1; SELECT id FROM flow_member_audit LIMIT 1; SELECT 1 FROM flow_registration_invite LIMIT 1; SELECT id FROM flow_event FORCE INDEX (ix_event_failed_page) LIMIT 1'"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -umms portfolio -e 'SELECT 1 FROM fm_mcp_route_audit LIMIT 1; SELECT version FROM flow_posting LIMIT 1; SELECT revision FROM flow_grant_epoch LIMIT 1; SELECT id FROM flow_member_audit LIMIT 1; SELECT 1 FROM flow_registration_invite LIMIT 1; SELECT id FROM flow_event FORCE INDEX (ix_event_failed_page) LIMIT 1; SELECT postingId,adjustmentId FROM flow_stock_count LIMIT 1; SELECT countId,delta FROM flow_adjustment LIMIT 1'"]
       interval: 5s
       retries: 30
   redis:

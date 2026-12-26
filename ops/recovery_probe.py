@@ -48,6 +48,35 @@ def destination(tmp, binary, schema):
                     process.wait(timeout=15)
 
 
+def lose_response(url, actor, command, call):
+    """One-shot loopback relay. Close downstream only after upstream commits."""
+    import http.client
+    import http.server
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+
+    class Relay(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            self.server.upstream=call(url,actor,body)
+            self.close_connection=True
+
+    with http.server.HTTPServer(('127.0.0.1',0),Relay) as relay, ThreadPoolExecutor(1) as pool:
+        relay.timeout=10
+        task=pool.submit(relay.handle_request)
+        client=http.client.HTTPConnection('127.0.0.1',relay.server_port,timeout=65)
+        try:
+            client.request('POST','/',json.dumps(command))
+            client.getresponse()
+            raise RuntimeError('Expected a lost response')
+        except http.client.RemoteDisconnected:
+            task.result(timeout=10)
+            if getattr(relay,'upstream',(None,))[0]!=200:
+                raise RuntimeError('Upstream did not commit')
+        finally:
+            client.close()
+
+
 def seed(base, admin, member, call):
     stock=call(base+'resources',admin,dict(name='recovery-canary',kind='STOCK',total=40))[1]['id']
     doc=call(base+'documents',member,dict(requestId='dr-open',title='recovery-canary',type='STOCK',
@@ -55,7 +84,21 @@ def seed(base, admin, member, call):
     path='documents/'+str(doc['id'])+'/actions'
     call(base+path,admin,dict(requestId='dr-approve',action='APPROVE',version=1))
     command=dict(requestId='dr-batch',version=2,action='COMPLETE',quantity=3)
+    receipt=base+'commands/receipt?documentId='+str(doc['id'])
+    if call(receipt,admin,command)[1]!={'status':'UNKNOWN'}:
+        raise RuntimeError('Premature receipt')
+    lose_response(base+path,admin,command,call)
+    saved=call(receipt,admin,command)[1]
+    if (saved['status'],saved['documentId'],saved['version'],saved['action'])!=('COMMITTED',doc['id'],3,'COMPLETE'):
+        raise RuntimeError('Missing committed receipt')
+    if call(receipt,member,command)[1]!={'status':'UNKNOWN'}:
+        raise RuntimeError('Receipt leaked to another user')
+    for endpoint in (receipt,base+path):
+        call(endpoint,admin,dict(command,quantity=4),expected=409)
     result=call(base+path,admin,command)[1]
+    if call(receipt,admin,command)[1]!=saved:
+        raise RuntimeError('Replay changed audit')
+    print('LOST_RESPONSE_PASS upstream=200 downstream=disconnected receipt=COMMITTED changed_quantity=409 other_actor=UNKNOWN',flush=True)
     if result['fulfilled']!=3:
         raise RuntimeError('Partial issue unavailable')
     return stock,path,command
@@ -136,6 +179,9 @@ def drill(tmp,binary,port,password,canary,credentials,owner,peer,env,team):
             check(5)
             call(base+path,member,dict(requestId='dr-close',action='CANCEL',version=3))
             check(0)
+            if os.getenv('FLOW_COUNT_CHECK')=='1':
+                import count_probe
+                count_probe.verify_restored(api,admin,member,call)
             restored.reconcile()
             print('DR_RESTORE reload_checks_s=%.2f fresh_instance_to_http_s=%.2f post_snapshot_marker_lost=1'%(
                 reload_time,time.monotonic()-start),flush=True)

@@ -10,6 +10,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/flow")
 public class FlowController {
+    private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(FlowController.class);
     private final FlowService service;
     private final CurrentUser user;
     public FlowController(FlowService service,CurrentUser user){
@@ -59,10 +60,36 @@ public class FlowController {
     public Object resource(@PathVariable("t") long t, @RequestBody Map<String,Object> body){
         return service.resource(user.id(),t,body);
     }
+    @GetMapping("/{t}/counts")
+    public Object counts(@PathVariable("t") long t){
+        return service.counts(user.id(),t);
+    }
+    @PostMapping("/{t}/resources/{id}/counts")
+    public Object beginCount(@PathVariable("t") long t,@PathVariable("id") long id,@RequestBody Map<String,Object> body){
+        return service.beginCount(user.id(),t,id,body);
+    }
+    @PostMapping("/{t}/counts/{id}")
+    public Object decideCount(@PathVariable("t") long t,@PathVariable("id") long id,@RequestBody Map<String,Object> body){
+        long start=System.nanoTime();
+        try {
+            var result=service.decideCount(user.id(),t,id,body);
+            if ("APPROVE".equals(body.get("action")) && "APPROVED".equals(result.get("status")))
+                LOG.info("stock_count_review tenant={} count={} outcome=approved duration_ms={}",t,id,(System.nanoTime()-start)/1_000_000);
+            return result;
+        } catch (org.springframework.dao.DataAccessException error) {
+            LOG.error("stock_count_review tenant={} count={} outcome=rollback duration_ms={}",t,id,(System.nanoTime()-start)/1_000_000);
+            throw error;
+        }
+    }
     @GetMapping("/{t}/resources/{id}/ledger")
     public Object ledger(@PathVariable("t") long t,@PathVariable("id") long id,
             @RequestParam(value="before",defaultValue="9223372036854775807") long before){
         return service.ledger(user.id(),t,id,before);
+    }
+    @PostMapping("/{t}/commands/receipt")
+    public Object receipt(@PathVariable("t") long t,@RequestParam(value="documentId",required=false) Long id,
+                          @RequestBody Map<String,Object> body){
+        return service.receipt(user.id(),t,id,body);
     }
     @GetMapping("/{t}/documents")
     public Object documents(@PathVariable("t") long t){

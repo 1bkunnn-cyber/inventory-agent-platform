@@ -11,6 +11,8 @@
     "test:container": "node tests/container.mjs"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^1.1.8",
+    "@vue-flow/core": "^1.48.1",
     "axios": "^1.8.4",
     "echarts": "^6.0.0",
     "element-plus": "^2.9.8",

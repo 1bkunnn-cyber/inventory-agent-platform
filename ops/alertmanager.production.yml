@@ -1,0 +1,26 @@
+route:
+  receiver: platform
+  group_by: [cluster, tenant, alertname, instance]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 2h
+  routes:
+    - receiver: warehouse
+      matchers: ['team="warehouse"']
+receivers:
+  - name: platform
+    webhook_configs:
+      - url_file: /run/secrets/platform_webhook_url
+        send_resolved: true
+        http_config:
+          follow_redirects: false
+          authorization:
+            credentials_file: /run/secrets/platform_webhook_token
+  - name: warehouse
+    webhook_configs:
+      - url_file: /run/secrets/warehouse_webhook_url
+        send_resolved: true
+        http_config:
+          follow_redirects: false
+          authorization:
+            credentials_file: /run/secrets/warehouse_webhook_token

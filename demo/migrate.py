@@ -25,7 +25,8 @@ def migrate():
         name,table = re.fullmatch(r'CREATE INDEX (\w+) ON (\w+)\(.+\);',line.strip()).groups()
         if not query(f"SELECT 1 FROM information_schema.statistics WHERE table_schema=database() AND table_name='{table}' AND index_name='{name}' LIMIT 1"):
             query(line)
-    print('V20 ready:', DB)
+    query((ROOT/'V22__count.sql').read_text(encoding='utf8'))
+    print('V22 ready:', DB)
 
 if __name__=='__main__':
     migrate()

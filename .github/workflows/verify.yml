@@ -48,7 +48,8 @@ jobs:
           python3 ops/test_release.py
           python3 ops/test_preflight.py
           python3 -m venv "$RUNNER_TEMP/recovery"
-          "$RUNNER_TEMP/recovery/bin/pip" install 'cryptography>=44,<49'
+          "$RUNNER_TEMP/recovery/bin/pip" install 'cryptography>=44,<49' opentelemetry-proto==1.38.0
+          "$RUNNER_TEMP/recovery/bin/python" -m unittest discover -s ops -p 'test_trace*.py'
           "$RUNNER_TEMP/recovery/bin/python" -m unittest discover -s ops -p test_recovery.py
           python3 -m unittest discover -s ops -p test_agent_value.py
           python3 ops/package.py release

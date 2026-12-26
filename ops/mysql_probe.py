@@ -58,7 +58,7 @@ def verify(tmp, port):
             else:
                 files.insert(files.index(ROOT/'demo/V7__flow.sql')+1, ROOT/'demo/trial.sql')
             for path in files:
-                if name == 'old' and path.name.startswith(('V18','V19','V20')):
+                if name == 'old' and path.name.startswith(('V18','V19','V20','V22')):
                     continue
                 sql(path.read_text(encoding='utf8'), schema)
             if name == 'trial':
@@ -83,6 +83,24 @@ def verify(tmp, port):
                 print('Trial is empty, first tenant 1000', flush=True)
                 continue
             if name == 'new':
+                upgrade = (ROOT/'demo/V22__count.sql').read_text(encoding='utf8')
+                downgrade = (ROOT/'demo/U22__count.sql').read_text(encoding='utf8')
+                sql(downgrade, schema)
+                if sql("""SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+                        AND table_name IN ('flow_stock_count','flow_adjustment')""", schema).stdout.strip()!=b'0':
+                    raise RuntimeError('Unexpected V22 objects after rollback')
+                sql(upgrade, schema)
+                sql(upgrade, schema)
+                # The failed CHECK aborts this client. Its uncommitted fixture rolls back at disconnect.
+                guarded = sql("""START TRANSACTION;
+                    INSERT INTO flow_stock_count(tenantId,resourceId,counterId,requestId,bookTotal,bookReserved,
+                        postingId,adjustmentId) VALUES (1,1,1,'rollback-test',100,0,0,0);
+                    """ + downgrade, schema, False)
+                if not guarded.returncode or b'3819' not in guarded.stderr:
+                    raise RuntimeError('Unsafe V22 downgrade')
+                if sql('SELECT COUNT(*) FROM flow_stock_count',schema).stdout.strip()!=b'0':
+                    raise RuntimeError('Unexpected count fixture after rollback')
+                print('V22 rollback, reapply and nonempty downgrade guard passed',flush=True)
                 sql('CREATE DATABASE probe_delivery; GRANT ALL ON probe_delivery.* TO probe@localhost')
                 for table in ('users','flow_member','flow_tenant','flow_doc','flow_audit','flow_event','flow_inbox'):
                     sql(f'CREATE TABLE probe_delivery.{table} LIKE probe_new.{table}')

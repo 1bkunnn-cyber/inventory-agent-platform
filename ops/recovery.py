@@ -106,11 +106,19 @@ class Database:
         return {'counts':dict(line.split('\t') for line in counts.splitlines()), 'views':views}
 
     def reconcile(self):
+        # V21 snapshots have neither table. A partial V22 migration is never safe to accept.
+        count_tables = self.query("""SELECT count(*) FROM information_schema.tables
+            WHERE table_schema=database() AND engine='InnoDB'
+            AND table_name IN ('flow_stock_count','flow_adjustment')""")
+        if count_tables not in ('0','2'):
+            raise ValueError('Incomplete stock count migration')
+        adjustment = """+coalesce((SELECT sum(a.delta) FROM flow_adjustment a
+            WHERE a.tenantId=r.tenantId AND a.resourceId=r.id),0)""" if count_tables=='2' else ''
         checks = {
-            'stock': """SELECT count(*) FROM flow_resource r LEFT JOIN flow_balance b
+            'stock': f"""SELECT count(*) FROM flow_resource r LEFT JOIN flow_balance b
               ON b.tenantId=r.tenantId AND b.resourceId=r.id WHERE r.kind='STOCK' AND
               (b.opening IS NULL OR r.total<>b.opening+coalesce((SELECT sum(delta) FROM flow_posting p
-              WHERE p.tenantId=r.tenantId AND p.resourceId=r.id),0)
+              WHERE p.tenantId=r.tenantId AND p.resourceId=r.id),0){adjustment}
               OR r.reserved<>coalesce((SELECT sum(d.quantity+coalesce((SELECT sum(p.delta) FROM flow_posting p
               WHERE p.tenantId=d.tenantId AND p.documentId=d.id),0)) FROM flow_doc d WHERE d.tenantId=r.tenantId
               AND d.resourceId=r.id AND d.type='STOCK' AND d.status IN ('PENDING','APPROVED')),0))""",
@@ -127,6 +135,17 @@ class Database:
             'worker': """SELECT count(*) FROM fm_worker_job j LEFT JOIN fm_execution e
               ON j.uid=e.uid WHERE e.uid IS NULL""",
         }
+        if count_tables=='2':
+            checks['count'] = """SELECT count(*) FROM flow_stock_count c
+                LEFT JOIN flow_resource r ON r.tenantId=c.tenantId AND r.id=c.resourceId AND r.kind='STOCK'
+                LEFT JOIN flow_adjustment a ON a.countId=c.id AND a.tenantId=c.tenantId AND a.resourceId=c.resourceId
+                WHERE r.id IS NULL OR (c.status='APPROVED' AND
+                    (c.counted IS NULL OR c.counted<c.bookReserved OR c.reviewerId IS NULL
+                     OR c.counterId=c.reviewerId OR c.reviewedAt IS NULL
+                     OR c.counted-c.bookTotal<>coalesce(a.delta,0)))"""
+            checks['adjustment'] = """SELECT count(*) FROM flow_adjustment a
+                LEFT JOIN flow_stock_count c ON c.id=a.countId AND c.tenantId=a.tenantId AND c.resourceId=a.resourceId
+                WHERE c.id IS NULL OR c.status<>'APPROVED' OR a.delta=0 OR a.delta<>c.counted-c.bookTotal"""
         for label,statement in checks.items():
             if self.query(statement)!='0':
                 raise ValueError('Inconsistent '+label)

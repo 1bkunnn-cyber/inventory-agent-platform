@@ -1,0 +1,19 @@
+groups:
+  - name: stock-count
+    rules:
+      - alert: FlowCountReviewFailed
+        expr: flow_count_review_failed{job="flow-count"} == 1
+        labels:
+          severity: critical
+          team: warehouse
+        annotations:
+          summary: "盘点复核出现数据库异常"
+          description: "按对应租户在 Grafana 查看 stock_count_review 的 rollback 日志和调用链，核对库存与调整流水，禁止手工重复调账。"
+      - alert: FlowCountSignalMissing
+        expr: up{job="flow-count"} == 0 or absent(up{job="flow-count"}) or (up{job="flow-count"} == 1 unless on(job,instance) flow_count_review_failed{job="flow-count"})
+        for: 1m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "盘点监控信号丢失，请检查采集端"

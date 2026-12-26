@@ -15,7 +15,7 @@ def sample():
     project = "flowmind_trial"
     services = {}
     for name in set(p.IMAGES) | set(p.BUILDS):
-        svc = services[name] = {"healthcheck": {"test": ["CMD", "flow_trial_install"]},
+        svc = services[name] = {"healthcheck": {"test": ["CMD", "flow_trial_install flow_stock_count flow_adjustment"]},
                                 "environment": {}, "volumes": []}
         if name in p.IMAGES:
             svc["image"] = p.IMAGES[name]
@@ -27,7 +27,7 @@ def sample():
         if name in p.VOLUMES:
             target, source = p.VOLUMES[name]
             svc["volumes"].append(dict(type="volume", source=source, target=target))
-    for target, file in p.SEEDS.items():
+    for target, file in p.INIT_FILES.items():
         services["db"]["volumes"].append(dict(type="bind", source=str(p.ROOT / "demo" / file),
                                              target="/docker-entrypoint-initdb.d/" + target, read_only=True))
     env = {k: v["environment"] for k, v in services.items()}
@@ -72,6 +72,8 @@ class TrialTests(unittest.TestCase):
             ("volumes.vector.external", True), ("networks.default.external", True),
             ("services.db.volumes.1.source", str(p.ROOT / "demo/seed.sql")),
             ("services.db.volumes.2.source", str(p.ROOT / "demo/flow_seed.sql")),
+            ("services.db.volumes.3.source", str(p.ROOT / "demo/empty.sql")),
+            ("services.db.healthcheck.test", ["CMD", "flow_trial_install"]),
             ("services.db.volumes.0.source", "redis"), ("services.redis.image", "redis:latest"),
             ("services.web.ports.0.host_ip", "0.0.0.0"), ("services.db.ports", [{}]),
             ("services.user.environment.FLOW_DEMO_REGISTRATION", "true"),

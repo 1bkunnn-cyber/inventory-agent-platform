@@ -13,7 +13,9 @@ services:
           mysql -h127.0.0.1 -umms portfolio -e
           'SELECT version FROM flow_posting LIMIT 1; SELECT revision FROM flow_grant_epoch LIMIT 1;
           SELECT id FROM flow_member_audit LIMIT 1; SELECT 1 FROM flow_registration_invite LIMIT 1;
-          SELECT id FROM flow_event FORCE INDEX (ix_event_failed_page) LIMIT 1' >/dev/null &&
+          SELECT id FROM flow_event FORCE INDEX (ix_event_failed_page) LIMIT 1;
+          SELECT postingId,adjustmentId FROM flow_stock_count LIMIT 1;
+          SELECT countId,delta FROM flow_adjustment LIMIT 1' >/dev/null &&
           test "$$(mysql -h127.0.0.1 -umms -BN portfolio -e
           'SELECT COUNT(*) FROM flow_trial_install WHERE id=1 AND NOT EXISTS
           (SELECT 1 FROM flow_tenant WHERE id < 1000)')" = 1

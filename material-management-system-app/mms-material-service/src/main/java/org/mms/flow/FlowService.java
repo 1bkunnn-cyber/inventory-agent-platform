@@ -204,7 +204,8 @@ public class FlowService {
         require(actor(u,t,false).admin());
         var row=one("""
             select r.id,r.name,r.total,r.reserved,b.opening,
-              b.opening+coalesce((select sum(delta) from flow_posting where tenantId=r.tenantId and resourceId=r.id),0) expected,
+              b.opening+coalesce((select sum(delta) from flow_posting where tenantId=r.tenantId and resourceId=r.id),0)
+                +coalesce((select sum(delta) from flow_adjustment where tenantId=r.tenantId and resourceId=r.id),0) expected,
               coalesce((select sum(d.quantity+coalesce((select sum(p.delta) from flow_posting p
                 where p.tenantId=d.tenantId and p.documentId=d.id),0))
                 from flow_doc d where d.tenantId=r.tenantId and d.resourceId=r.id
@@ -216,7 +217,115 @@ public class FlowService {
             select id,documentId,version,actorId,delta,postedAt from flow_posting
             where tenantId=? and resourceId=? and id<? order by id desc limit 50
             """,t,resource,before);
-        return Map.of("balance",row,"entries",entries);
+        var adjustments=db.queryForList("select id,countId,delta,postedAt from flow_adjustment where tenantId=? and resourceId=? order by id desc limit 50",t,resource);
+        return Map.of("balance",row,"entries",entries,"adjustments",adjustments);
+    }
+    private static final String COUNT_FIELDS="id,resourceId,counterId,status";
+    private Map<String,Object> countResult(long t,long id){
+        return one("select "+COUNT_FIELDS+" from flow_stock_count where tenantId=? and id=?",t,id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> counts(long u,long t){
+        var a=actor(u,t,false);
+        require(a.manages());
+        var rows=db.queryForList("select "+COUNT_FIELDS+"""
+            ,bookTotal,bookReserved,counted,note,reviewerId,createdAt,reviewedAt
+            from flow_stock_count where tenantId=? and (counterId=? or ?=1)
+            order by id desc limit 100
+            """,t,u,a.admin()?1:0);
+        for(var row:rows)if("OPEN".equals(row.get("status"))){
+            row.remove("bookTotal");
+            row.remove("bookReserved");
+        }
+        return rows;
+    }
+
+    private static long amount(Map<String,Object> row,String name){
+        return ((Number)row.get(name)).longValue();
+    }
+
+    // All stock writers lock the resource first. Read both watermarks after acquiring it.
+    private Map<String,Object> countSnapshot(long t,long resource){
+        var stock=one("select total,reserved,kind from flow_resource where tenantId=? and id=? for update",t,resource);
+        valid("STOCK".equals(stock.get("kind")),"只允许盘点库存物资");
+        stock.putAll(one("""
+            select coalesce((select max(id) from flow_posting where tenantId=? and resourceId=?),0) postingId,
+                   coalesce((select max(id) from flow_adjustment where tenantId=? and resourceId=?),0) adjustmentId
+            """,t,resource,t,resource));
+        return stock;
+    }
+
+    public Map<String,Object> beginCount(long u,long t,long resource,Map<String,Object> body){
+        String key=field(body,"requestId",100);
+        return writes.execute(tx->{
+            require(actor(u,t,true).manages());
+            var stock=countSnapshot(t,resource);
+            var existing=db.queryForList("select "+COUNT_FIELDS+
+                " from flow_stock_count where tenantId=? and resourceId=? and counterId=? and requestId=?",t,resource,u,key);
+            if(!existing.isEmpty())return existing.getFirst();
+            long id=insert("""
+                insert into flow_stock_count(tenantId,resourceId,counterId,requestId,bookTotal,bookReserved,
+                  postingId,adjustmentId,status) values(?,?,?,?,?,?,?,?,'OPEN')
+                """,t,resource,u,key,stock.get("total"),stock.get("reserved"),stock.get("postingId"),stock.get("adjustmentId"));
+            return countResult(t,id);
+        });
+    }
+
+    public Map<String,Object> decideCount(long u,long t,long id,Map<String,Object> body){
+        return writes.execute(tx->{
+            var a=actor(u,t,true);
+            require(a.manages());
+            var row=one("select * from flow_stock_count where tenantId=? and id=? for update",t,id);
+            boolean own=amount(row,"counterId")==u;
+            String action=field(body,"action",16);
+            String status=row.get("status").toString();
+            boolean submit=action.equals("SUBMIT");
+            valid(submit || action.equals("APPROVE") || action.equals("REJECT"),"未知盘点操作");
+            require(submit?own:a.admin()&&!own);
+            if(submit){
+                long counted=number(body,"counted",0,1000000000);
+                String note=field(body,"note",300);
+                valid(!note.isBlank(),"请填写盘点说明");
+                if(!status.equals("OPEN")){
+                    check(row.get("counted")!=null && counted==amount(row,"counted") && note.equals(row.get("note")),"已提交的实盘不可更改");
+                    return countResult(t,id);
+                }
+                db.update("update flow_stock_count set counted=?,note=? where tenantId=? and id=?",counted,note,t,id);
+            }else{
+                String decision=action.equals("APPROVE")?"APPROVED":"REJECTED";
+                if(status.equals("STALE") || (status.equals(decision) && amount(row,"reviewerId")==u))return countResult(t,id);
+                check(status.equals("PENDING"),"该盘点单不在待复核状态");
+                if(action.equals("REJECT")){
+                    reviewCount(t,id,u,decision);
+                    return countResult(t,id);
+                }
+            }
+            long resource=amount(row,"resourceId");
+            var stock=countSnapshot(t,resource);
+            boolean stale=amount(row,"bookTotal")!=amount(stock,"total") ||
+                amount(row,"bookReserved")!=amount(stock,"reserved") ||
+                amount(row,"postingId")!=amount(stock,"postingId") ||
+                amount(row,"adjustmentId")!=amount(stock,"adjustmentId");
+            if(stale || submit){
+                db.update("update flow_stock_count set status=? where tenantId=? and id=?",stale?"STALE":"PENDING",t,id);
+                return countResult(t,id);
+            }
+            long counted=amount(row,"counted"),delta=counted-amount(stock,"total");
+            check(counted>=amount(stock,"reserved"),"实盘低于预占，请先处理未结领用并重新盘点");
+            var balance=(Map<?,?>)ledger(u,t,resource,Long.MAX_VALUE).get("balance");
+            check(((Number)balance.get("expected")).longValue()==amount(stock,"total") &&
+                ((Number)balance.get("expectedReserved")).longValue()==amount(stock,"reserved"),"系统流水存在差异，暂停调账");
+            if(delta!=0){
+                db.update("insert into flow_adjustment(tenantId,resourceId,countId,delta) values(?,?,?,?)",t,resource,id,delta);
+                db.update("update flow_resource set total=? where tenantId=? and id=?",counted,t,resource);
+            }
+            reviewCount(t,id,u,"APPROVED");
+            return countResult(t,id);
+        });
+    }
+    private void reviewCount(long t,long id,long u,String decision){
+        db.update("update flow_stock_count set status=?,reviewerId=?,reviewedAt=current_timestamp where tenantId=? and id=?",decision,u,t,id);
     }
     private static final String ISSUED="case when d.type='STOCK' then coalesce((select -sum(p.delta) from flow_posting p where p.tenantId=d.tenantId and p.documentId=d.id),0) else 0 end fulfilled";
     private static final String DOC="select d.*,"+ISSUED+",case when dueAt<current_timestamp and status in ('PENDING','APPROVED','ASSIGNED') then 1 else 0 end overdue from flow_doc d where tenantId=?";
@@ -336,12 +445,31 @@ public class FlowService {
             }
         }
     }
-    private Map<String,Object> execute(Actor a,Long target,Map<String,Object> b) {
-        String key=field(b,"requestId",128),note=field(b,"note",1000);
+    private static String commandPayload(Long target,Map<String,Object> b) {
         String payload;
         try {payload=target+"/"+JSON.writeValueAsString(new TreeMap<>(b));}
         catch(Exception ex){throw new ResponseStatusException(BAD_REQUEST,"参数错误");}
         valid(payload.length()<12000,"请求过大");
+        return payload;
+    }
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String,Object> receipt(long u,long t,Long target,Map<String,Object> body){
+        var a=actor(u,t,false);
+        var rows=db.queryForList("""
+            select id,documentId,version,action,payload from flow_audit
+            where tenantId=? and actorId=? and requestId=?
+            """,t,u,field(body,"requestId",128));
+        if(rows.isEmpty())return Map.of("status","UNKNOWN");
+        var row=rows.getFirst();
+        long id=((Number)row.get("documentId")).longValue();
+        doc(a,id); // Enforce current visibility even after a grant change.
+        check(commandPayload(target,body).equals(row.get("payload")),"请求内容与已提交记录不一致");
+        return Map.of("status","COMMITTED","auditId",row.get("id"),"documentId",id,
+            "version",row.get("version"),"action",row.get("action"));
+    }
+    private Map<String,Object> execute(Actor a,Long target,Map<String,Object> b) {
+        String key=field(b,"requestId",128),note=field(b,"note",1000);
+        String payload=commandPayload(target,b);
         db.update("insert into flow_command(tenantId,actorId,requestId) values(?,?,?) on duplicate key update tenantId=?",a.tenant,a.id,key,a.tenant);
         var prior=db.queryForList("select documentId,payload from flow_audit where tenantId=? and actorId=? and requestId=? for update",a.tenant,a.id,key);
         if(!prior.isEmpty()){

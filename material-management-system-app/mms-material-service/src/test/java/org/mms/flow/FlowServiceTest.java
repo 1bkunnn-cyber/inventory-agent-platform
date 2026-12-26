@@ -27,6 +27,7 @@ class FlowServiceTest {
         migrate("V11__ledger.sql");
         migrate("V18__fulfillment.sql");
         migrate("V19__access.sql");
+        migrate("V22__count.sql");
     }
     @Test void removeRequiresAuthorityAndClosedWork() {
         fails(403,()->f.removeMember(2,1,1,null));
@@ -93,7 +94,8 @@ class FlowServiceTest {
         assertEquals(3L,f.members(1,1).get(1).get("revision"));
     }
     void migrate(String name) throws Exception {
-        String ledger=Files.readString(Path.of("../../demo",name)).replace(" ENGINE=InnoDB","");
+        String ledger=Files.readString(Path.of("../../demo",name)).replace(" ENGINE=InnoDB","")
+            .replace(" COLLATE utf8mb4_bin","");
         for(String s:ledger.split(";")) if(!s.isBlank()) db.execute(s);
     }
     Map<String,Object> open(String type,String key) {

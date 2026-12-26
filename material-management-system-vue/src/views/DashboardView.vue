@@ -35,11 +35,22 @@ onMounted(load)
 </script>
 <template>
 <div v-loading="loading">
- <div class="tools">
-  <h3>库存概览</h3><span v-if="time">{{time}} 更新</span>
-  <el-button :icon="Refresh" @click="load">刷新</el-button>
-  <el-button @click="$router.push('/assistant')">物资助手</el-button>
+ <div class="overview">
+  <svg viewBox="0 0 370 180" aria-hidden="true"><defs>
+   <pattern id="floor" width="68" height="34" patternUnits="userSpaceOnUse"><path d="M0 17 34 0l34 17-34 17Z" fill="none" stroke="#90f5d8" stroke-opacity=".22"/></pattern>
+   <g id="crate"><path fill="#9de6ce" d="M0 0 34-17 68 0 34 17Z"/><path fill="#2d9b90" d="M0 0v34l34 17V17Z"/><path fill="#57c1aa" d="M34 17v34l34-17V0Z"/><path d="m17-8 34 17v11" fill="none" stroke="#e3fff1" stroke-width="6"/><path d="m6 22 13 6m-13-2 8 4" stroke="white"/></g>
+  </defs><rect width="370" height="180" fill="url(#floor)"/><path d="M0 85 68 119l68-34 68 34 68-34 68 34" stroke="#7ce9c2" stroke-width="2" fill="none" stroke-dasharray="5 4"/>
+  <use href="#crate" x="170" y="51"/><use href="#crate" x="204" y="68"/><use href="#crate" x="136" y="68"/><use href="#crate" x="170" y="85"/><use href="#crate" x="170" y="51"/><use href="#crate" x="68" y="102"/><use href="#crate" x="272" y="34"/></svg>
+  <small>库存运营　/　示范中心</small><h2>库存概览</h2>
+  <p v-if="time">当前有 {{counts.pending}} 条待审核申请，{{counts.alerts}} 种物资触发库存预警。</p>
+  <div class="tools">
   <el-button type="primary" :icon="Plus" @click="$router.push('/application-manage?create=1')">新建申请</el-button>
+  <el-button @click="$router.push('/assistant')">物资助手</el-button>
+  </div>
+ </div>
+ <div class="tools sync">
+  <span v-if="time">数据更新于 {{time}}</span>
+  <el-button :icon="Refresh" @click="load">刷新</el-button>
  </div>
  <el-alert v-if="error" :title="error" type="error" :closable="false"/>
  <template v-else-if="time">
@@ -83,7 +94,17 @@ onMounted(load)
 </template>
 <style scoped>
 .cards,.columns{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-bottom:22px}
-.columns{grid-template-columns:1.9fr 1fr}
+.columns{grid-template-columns:minmax(0,1.9fr) minmax(290px,1fr)}
+.overview{background:linear-gradient(115deg,#102735,#13464a 70%,#135953);padding:24px 30px;color:white;position:relative;isolation:isolate;overflow:hidden;border-radius:18px}
+.overview svg{height:115%;position:absolute;right:0;top:-5%;z-index:-1;mask-image:linear-gradient(90deg,transparent,black 26%)}
+.overview small{color:#87dfc8;letter-spacing:2px;margin:0}
+.overview h2{font-size:28px;margin:10px 0 5px}
+.overview p{color:#d1e5e5;margin:0 0 20px}
+.overview .tools{margin:0}.overview .el-button{margin:0;border:none;height:36px}
+.overview .el-button--primary{background:#8eedcd;color:#103c37}
+.sync{justify-content:flex-end;margin:12px 0;font-size:12px}
+.sync .el-button{border:none;background:none;color:#087f73;padding:0}
+@media(max-width:730px){.overview{padding:20px}.overview svg{opacity:.22;right:-110px}.overview p{max-width:230px;line-height:1.65}}
 .cards b{display:block;font-size:32px;margin-top:10px}
 .cards .el-icon{float:right;padding:11px;border-radius:12px;font-size:23px}
 span,small,.legend{color:#64758e}

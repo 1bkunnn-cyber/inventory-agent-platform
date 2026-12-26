@@ -1,39 +1,39 @@
 body{margin:0;font-family:"Microsoft YaHei",system-ui,sans-serif}
-:root{--el-color-primary:#265ee8;--el-color-primary-light-3:#527ef1;--el-color-primary-light-9:#edf3ff;--el-color-primary-dark-2:#1847c1}
-.workspace{background:#f4f6fb;min-height:100vh;padding-left:212px;color:#172843;font-size:14px}
+:root{--el-color-primary:#087f73;--el-color-primary-light-3:#299d8d;--el-color-primary-light-9:#e6f6f2;--el-color-primary-dark-2:#066458}
+.workspace{background:#f2f6f6;min-height:100vh;padding-left:226px;color:#152f3d;font-size:14px}
 .workspace a{text-decoration:none;color:inherit}
-.workspace aside{background:#122442;color:#becbe3;position:fixed;inset:0 auto 0 0;width:212px;overflow:auto;scrollbar-width:thin;z-index:100}
-.workspace aside strong,.workspace aside a,.workspace header{display:flex;align-items:center;gap:12px}
-.workspace aside strong{font-size:17px;color:white;padding:20px 16px;gap:9px;white-space:nowrap}
-.workspace strong .el-icon{background:#306cf6;padding:6px;border-radius:9px}
-.workspace aside small{display:block;color:#879bbd;padding:19px 26px 8px;letter-spacing:1px}
-.workspace aside a{margin:3px 13px;padding:10px 14px;border-radius:7px}
-.workspace aside a:not(.router-link-active):hover{background:#213b62}
-.workspace aside .router-link-active{background:#2864ec;color:white}
-.workspace header{height:66px;background:white;border-bottom:1px solid #e7ebf3;padding:0 3%;color:#536580}
-.workspace header b{font-size:18px;color:#172843;margin-right:auto}
-.workspace header button{background:none;border:none;color:inherit;cursor:pointer;display:flex}
-.workspace header .toggle{display:none}
+.workspace>aside{background:#102735;color:#c2d2d7;position:fixed;inset:0 auto 0 0;width:226px;overflow:auto;scrollbar-width:thin;z-index:100}
+.workspace>aside strong,.workspace>aside a,.workspace>header{display:flex;align-items:center;gap:12px}
+.workspace>aside strong{font-size:17px;color:white;padding:20px 16px;gap:9px;white-space:nowrap}
+.workspace strong .el-icon{background:#087f73;padding:6px;border-radius:9px}
+.workspace>aside small{display:block;color:#82a4af;padding:19px 26px 8px;letter-spacing:1px}
+.workspace>aside a{margin:3px 13px;padding:10px 14px;border-radius:7px}
+.workspace>aside a:not(.router-link-active):hover{background:#1c3b49}
+.workspace>aside .router-link-active{background:#087f73;color:white}
+.workspace>header{height:66px;background:white;border-bottom:1px solid #e7ebf3;padding:0 3%;color:#536580}
+.workspace>header b{font-size:18px;color:#152f3d;margin-right:auto}
+.workspace>header button{background:none;border:none;color:inherit;cursor:pointer;display:flex}
+.workspace>header .toggle{display:none}
 .workspace :is(header,aside) .el-icon{font-size:18px}
 .workspace main{padding:26px 3%;max-width:1560px;margin:auto}
 .workspace main .content{margin:0!important;padding:0!important;width:100%!important;max-width:none!important}
-.panel{background:white;border-radius:14px;border:1px solid #e3e8f1;box-shadow:0 3px 8px #17284304;padding:22px;min-width:0}
+.panel{background:white;border-radius:14px;border:1px solid #dfe8e8;box-shadow:0 3px 8px #152f3d04;padding:22px;min-width:0}
 .tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
 .tools h3{margin:0 auto 0 0;font-size:17px}
 .tools .el-input{max-width:245px}
-.panel .el-table{--el-table-header-bg-color:#f6f8fc;--el-table-header-text-color:#586983;--el-table-border-color:#edf0f6}
+.panel .el-table{--el-table-header-bg-color:#f4f8f8;--el-table-header-text-color:#586983;--el-table-border-color:#edf0f6}
 .panel .el-table .el-table__cell{padding:13px 0}
 .el-dialog{max-width:94vw}
 @media(max-width:900px){
 .workspace{padding:0}
-.workspace aside{display:none}
-.workspace aside.open{display:block}
-.workspace header .toggle{display:flex}
+.workspace>aside{display:none}
+.workspace>aside.open{display:block}
+.workspace>header .toggle{display:flex}
 .veil{background:#0e203f66;position:fixed;inset:0;z-index:99}
 .workspace main{padding:16px 3%}
 .panel{padding:14px}
-.workspace header{gap:6px}
-.workspace header b{font-size:16px}
+.workspace>header{gap:6px}
+.workspace>header b{font-size:16px}
 }
 @media(min-width:701px){.phone-list{display:none}}
 @media(max-width:700px){
@@ -43,7 +43,7 @@ body{margin:0;font-family:"Microsoft YaHei",system-ui,sans-serif}
  .workspace .tools .el-button+.el-button{margin-left:0}
  .workspace .tools h3{flex-basis:100%}
  .workspace .el-radio-button__inner{padding:9px}
- .workspace header a{max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .workspace>header a{max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  .el-dialog{width:94vw!important;margin-top:5vh!important}
  .el-message-box{width:92vw!important}
  .el-message{max-width:94vw!important}
@@ -55,8 +55,8 @@ body{margin:0;font-family:"Microsoft YaHei",system-ui,sans-serif}
 .phone-item small{display:block;color:#63738d;margin-top:5px;overflow-wrap:anywhere}
 .phone-item b{overflow-wrap:anywhere}
 .phone-item .el-tag{flex-shrink:0}
-.workspace aside{scrollbar-color:#354866 transparent}
-.workspace aside a:focus-visible,.workspace header a:focus-visible{outline:2px solid #8caaff}
+.workspace>aside{scrollbar-color:#354866 transparent}
+.workspace>aside a:focus-visible,.workspace>header a:focus-visible{outline:2px solid #8caaff}
 .workspace main .content .operation-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .workspace main [class$="-manage"]{min-height:0;background:transparent}
 .workspace .el-table{font-variant-numeric:tabular-nums}
@@ -66,3 +66,31 @@ body{margin:0;font-family:"Microsoft YaHei",system-ui,sans-serif}
 .workspace .el-dialog{border-radius:14px;padding:24px}
 .workspace .el-dialog__title{font-weight:600}
 .workspace .el-dialog__header{border-bottom:1px solid #edf0f6}
+
+.workspace>aside strong{font:700 22px/1.3 system-ui;padding:19px 24px;background:#102735;position:sticky;top:0;z-index:1}
+.workspace>aside small{font-size:11px;font-weight:600}
+.workspace>aside a{font-weight:500;transition:background .15s}
+.workspace>aside .router-link-active{box-shadow:inset 3px 0 #67dfbe;background:#174a4d;color:#aaf3dc}
+.workspace>header{height:68px;border-color:#dfe8e8}
+.workspace>header .launch{padding:8px 11px;border-radius:9px;align-items:center;gap:9px;background:#f3f7f7;font-size:13px;color:#526b78;margin-right:10px}
+.launch kbd{font:11px system-ui;border:1px solid #dbe4e6;padding:2px 5px;border-radius:4px;background:white;margin-left:20px}
+.identity,.finder nav a,.search-row{display:flex;align-items:center;gap:10px}
+.identity i{border-radius:50%;width:32px;height:32px;display:grid;place-items:center;font:bold 15px system-ui;background:#d7f3ea;color:#07685c}
+.identity span{max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.finder{margin:12vh auto 0;border:0;padding:0;border-radius:16px;color:#193344;width:min(520px,92vw);box-shadow:0 22px 70px #10273535}
+.finder::backdrop{background:#0e243680;backdrop-filter:blur(3px)}
+.finder nav{padding:10px;max-height:52vh;overflow:auto}
+.finder nav a{padding:13px;border-radius:9px}
+.finder nav a:is(:first-child,:hover,:focus){background:#e9f7f2;color:#08796b}
+.search-row{padding:18px;border-bottom:1px solid #e0ebeb}
+.search-row input{flex:1;min-width:0;font-size:16px;outline:none;border:0}
+.search-row button{cursor:pointer;border:0;background:none;color:#087f73}
+.workspace .el-button{border-radius:8px}
+.workspace main .panel{box-shadow:0 4px 16px #14344204}
+.workspace .el-tag{border-radius:6px}
+@media(max-width:700px){
+.workspace>header{height:58px}
+.workspace>header .launch{background:none;margin:0}
+.launch span,.launch kbd,.identity span{display:none}
+.workspace>header b{white-space:nowrap}
+}

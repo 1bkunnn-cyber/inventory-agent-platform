@@ -1,4 +1,6 @@
 <script setup>
+import {defineAsyncComponent} from 'vue'
+const WorkflowMap=defineAsyncComponent(()=>import('./WorkflowMap.vue'))
 import {ref,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useUserStore} from '@/stores/user'
 import {useRoute} from 'vue-router'
@@ -31,6 +33,63 @@ function investigate(){
    planKey.value=null
    data.value.plans=await request('@plans')
    }finally{investigating.value=false}
+ })
+}
+const stockItems=computed(()=>(data.value.resources||[]).filter(r=>r.kind==='STOCK'))
+const countRows=ref([]), countForm=ref({}), countMode=ref('blind'), countNotice=ref(''), countReady=ref(false)
+const countStates={OPEN:'待录数',PENDING:'待复核',STALE:'需重新盘点',APPROVED:'已通过',REJECTED:'已驳回'}
+const myOpen=computed(()=>countRows.value.filter(c=>c.counterId===tenant.value?.userId&&c.status==='OPEN'))
+const countName=id=>stockItems.value.find(r=>r.id===id)?.name||'物资 #'+id
+function resetCounts(){
+ countRows.value=[];countForm.value={};countMode.value='blind';countNotice.value='';countReady.value=false
+}
+async function fetchCounts(){
+ const team=tenant.value
+ countReady.value=false
+ const rows=await request('counts')
+ if(team!==tenant.value)return
+ countRows.value=rows
+ countReady.value=true
+}
+function enterCounts(){
+ tab.value='counts';selected.value=null;q.value=''
+ guard(fetchCounts)
+}
+function resumeCount(c){
+ countForm.value={id:c.id,resourceId:c.resourceId,note:''}
+ countMode.value='blind'
+ countNotice.value=''
+}
+function beginCount(){
+ const f=countForm.value
+ guard(async()=>{
+  f.requestId ||= key()
+  const c=await request('resources/'+f.resourceId+'/counts',{requestId:f.requestId})
+  if(c.status==='OPEN')resumeCount(c)
+  else {countForm.value={};countMode.value='history';countNotice.value='该盘点已处理，请核对记录。'}
+  await fetchCounts()
+ })
+}
+function decideCount(c,action){
+ const submit=action==='SUBMIT'
+ if(!submit&&!window.confirm('确认'+(action==='APPROVE'?'通过':'驳回')+'盘点 #'+c.id+'（'+countName(c.resourceId)+'）？'+(action==='APPROVE'?'通过将按差异调整库存。':'')))return
+ guard(async()=>{
+  let result
+  try{
+   result=await request('counts/'+c.id,submit?{action,counted:c.counted,note:c.note}:{action})
+  }catch(e){
+   if(e.response?.status===409){
+    await fetchCounts()
+    if(submit&&!myOpen.value.some(row=>row.id===c.id)){countForm.value={};countMode.value='history'}
+   }
+   throw e
+  }
+  countForm.value={};countMode.value='history'
+  countNotice.value=result.status==='STALE'?'盘点期间库存已变化，本次未调账。请重新盲盘。':
+   '盘点 #'+c.id+' · '+countStates[result.status]
+  ledger.value=null
+  await fetchCounts()
+  if(result.status==='APPROVED'||result.status==='STALE')await load()
  })
 }
 function inspect(resource,before){
@@ -142,7 +201,13 @@ function choose(w){
 function add(tool){
  const nodes=graph.value.nodes
  const id='n'+key().slice(0,8)
- nodes.push({id,tool,after:nodes.length?[nodes.at(-1).id]:[]})
+ if(nodes.length>=12)return ElMessage.warning('每个流程最多 12 个节点')
+ const draft=nodes.find(n=>n.tool==='draft')
+ if(draft){
+  if(tool==='draft')return ElMessage.warning('只能有一个草稿节点')
+  nodes.splice(nodes.indexOf(draft),0,{id,tool,after:[...draft.after]})
+  draft.after=[id]
+ }else nodes.push({id,tool,after:nodes.length?[nodes.at(-1).id]:[]})
 }
 function remove(id){
  graph.value.nodes=graph.value.nodes.filter(n=>n.id!==id)
@@ -184,9 +249,11 @@ function accessDenied(e){
  return '当前操作无权限，已清空工作区。请刷新核对租户与角色。'
 }
 function clearTeam(){
+ resetCounts()
  showQueue('all')
  tenant.value=null
  pending.value=null
+ receipt.value=null
  audit.value=[];decision.value={};batch.value=null;planKey.value=null
  data.value={};tab.value='documents';q.value='';matches.value=null;article.value={restricted:false}
  resource.value={kind:'STOCK',total:1};member.value={role:'MEMBER'}
@@ -249,7 +316,20 @@ function submit(){
  else save('documents',{title,type,note,slaHours,requestId,...fields})
 }
 const remaining=d=>d.quantity-(d.fulfilled||0)
-const batch=ref(null), pending=ref(null)
+const batch=ref(null), pending=ref(null), receipt=ref(null)
+function lookupReceipt(){
+ guard(async()=>{
+  const cmd=pending.value
+  const result=await request('commands/receipt'+(cmd.id?'?documentId='+cmd.id:''),cmd.body)
+  if(cmd!==pending.value)return
+  receipt.value=result
+  if(result.status!=='COMMITTED')return
+  remember(null)
+  selected.value=ledger.value=null
+  if(!cmd.id){reset();showQueue('mine')}
+  await load()
+ })
+}
 const pendingKey=()=> 'flow:stock:'+tenant.value.id+':'+tenant.value.userId+
  (tenant.value.grantRevision?':'+tenant.value.grantRevision:'')
 function remember(command){
@@ -259,6 +339,7 @@ function remember(command){
 }
 function stockCommand(command){
  guard(async()=>{
+  receipt.value=null
   remember(command)
   try{
    await request(command.id?'documents/'+command.id+'/actions':'documents',command.body)
@@ -307,14 +388,32 @@ function actions(d){
  if(d.status==='ASSIGNED'&&(lead.value||d.assigneeId===tenant.value.userId))a.push('COMPLETE')
  return a
 }
+function rewire(id,after){
+ if(admin.value) graph.value.nodes.find(n=>n.id===id).after=after
+}
+const graphError=computed(()=>{
+ const nodes=graph.value.nodes
+ if(!nodes.length||nodes.length>12)return '流程需有 1 到 12 个节点'
+ const drafts=nodes.filter(n=>n.tool==='draft')
+ if(drafts.length>1)return '只能有一个草稿节点'
+ if(drafts.length&&(!drafts[0].after.length||nodes.some(n=>n.after.includes(drafts[0].id))))return '草稿必须有前置依赖且位于终点'
+ const done=new Set()
+ for(let i=0;i<nodes.length;i++){
+  const next=nodes.find(n=>!done.has(n.id)&&n.after.every(id=>done.has(id)))
+  if(!next)return '依赖形成循环或节点缺失'
+  done.add(next.id)
+ }
+ return ''
+})
 function publish(){
+ if(graphError.value)return
  const {id,name,nodes,version}=graph.value
  save('@workflows',{name,nodes,...(['support','purchase','analysis'].includes(id)?{}:{id,version})})
 }
 </script>
 <template>
 <div class="flow">
-<div class="bar">
+<div class="bar team-strip">
 <label>租户 <select :disabled="busy" :value="tenant?.id" @change="guard(()=>switchTeam(tenants[$event.target.selectedIndex]))"><option v-for="t in tenants" :value="t.id">{{t.name}}</option></select></label>
 <span v-if="tenant">{{tenant.org}} · {{roles[tenant.role]}} #{{tenant.userId}}</span>
 <button :disabled="busy" @click="guard(()=>init())">{{busy?'同步中…':'刷新'}}</button>
@@ -355,34 +454,90 @@ function publish(){
 </article></details>
 <h3>工作流编排</h3>
 <select aria-label="工作流" :value="workflow" @change="choose(data.workflows[$event.target.selectedIndex])"><option v-for="w in data.workflows" :value="w.id">{{w.name}} · v{{w.version}}</option></select>
-<div class="canvas">
+<WorkflowMap v-if="graph.nodes.length" :items="graph.nodes" :labels="tools" :editable="admin" @change="rewire"/>
+<p v-if="graphError" role="alert">{{graphError}}</p>
+<details><summary>节点与依赖列表</summary><div class="canvas">
 <div v-for="(node,i) in graph.nodes" class="node" :key="node.id">
 <small>{{node.after.length?'↓ '+node.after.join(' + '):'输入'}} </small>
 <div><b>{{tools[node.tool]}}</b> · {{node.id}} <button v-if="admin" @click="remove(node.id)">移除</button></div>
-<details v-if="admin&&i"><summary>连接前置节点</summary><label v-for="prev in graph.nodes.slice(0,i)"><input type="checkbox" v-model="node.after" :value="prev.id">{{tools[prev.tool]}} · {{prev.id}}</label></details>
-</div></div>
+<details v-if="admin"><summary>连接前置节点</summary><label v-for="prev in graph.nodes.filter(p=>p.id!==node.id)"><input type="checkbox" v-model="node.after" :value="prev.id">{{tools[prev.tool]}} · {{prev.id}}</label></details>
+</div></div></details>
 <template v-if="admin">
 <div class="bar"><button v-for="(label,t) in tools" :key="t" :disabled="t==='investigate' && graph.nodes.some(n=>n.tool===t)" @click="add(t)">＋{{label}}</button></div>
 <small>每个工作流最多添加一个调查节点。复核未通过时将跳过草稿生成。</small>
-<form @submit.prevent="publish"><input required placeholder="流程名称" v-model.trim="graph.name"><button>{{['support','purchase','analysis'].includes(graph.id)?'发布副本':'发布版本'}}</button>
+<form @submit.prevent="publish"><input required placeholder="流程名称" v-model.trim="graph.name"><button :disabled="!!graphError">{{['support','purchase','analysis'].includes(graph.id)?'发布副本':'发布版本'}}</button>
 <button type="button" @click="choose()">新建</button>
 <button type="button" v-if="graph.id&&!['support','purchase','analysis'].includes(graph.id)" @click="guard(async()=>versions=await request('@workflows/'+graph.id+'/versions'))">版本记录</button></form>
 <button v-for="v in versions" :disabled="v.version===graph.version" @click="save('@workflows/'+graph.id+'/rollback',{version:v.version})">回滚至 v{{v.version}}</button>
 </template>
 </template>
 <template v-else>
-<div class="bar"><button v-for="(label,k) in tabs" :class="{primary:tab===k}" @click="tab=k;q='';selected=null">{{label}}</button></div>
+<div class="bar page-tabs"><button v-for="(label,k) in tabs" :key="k" :aria-pressed="tab===k" @click="tab=k;q='';selected=null">{{label}}</button>
+<button v-if="lead" :aria-pressed="tab==='counts'" @click="enterCounts">实物盘点</button></div>
+<section v-if="lead&&tab==='counts'" aria-label="实物盘点">
+<div class="bar">
+ <button :aria-pressed="countMode==='blind'" @click="countMode='blind'">盲盘录数</button>
+ <button :disabled="!!countForm.id" :aria-pressed="countMode==='history'" @click="countMode='history'">复核与历史</button>
+ <button @click="guard(fetchCounts)">刷新盘点</button>
+</div>
+<p role="status" v-if="countNotice">{{countNotice}}</p>
+<template v-if="countReady&&countMode==='blind'">
+ <h3>现场盲盘</h3>
+ <div class="stages"><span :aria-current="!countForm.id?'step':null">01 选择物资</span><span :aria-current="countForm.id?'step':null">02 清点录数</span><span>03 等待复核</span></div>
+ <p>先开始盘点，再清点货架上的全部实物，包含已预留但未发出的物资。此处不显示系统数量。</p>
+ <form v-if="!countForm.id" class="stack" @submit.prevent="beginCount">
+  <select required aria-label="盘点物资" v-model="countForm.resourceId" @change="countForm.requestId=null">
+   <option disabled :value="undefined">选择库存物资</option>
+   <option v-for="r in stockItems" :key="r.id" :value="r.id">#{{r.id}} · {{r.name}}</option>
+  </select>
+  <button class="primary" :disabled="!countForm.resourceId||myOpen.some(c=>c.resourceId===countForm.resourceId)">开始盘点</button>
+  <button type="button" v-for="c in myOpen" :key="c.id" @click="resumeCount(c)">继续盘点 #{{c.id}} · {{countName(c.resourceId)}}</button>
+ </form>
+ <form v-else class="stack" @submit.prevent="decideCount(countForm,'SUBMIT')">
+  <b>盘点 #{{countForm.id}} · {{countName(countForm.resourceId)}}</b>
+  <label>实盘数量 <input required type="number" aria-label="实盘数量" inputmode="numeric" min="0" max="1000000000" step="1" v-model.number="countForm.counted"></label>
+  <textarea required maxlength="300" aria-label="盘点说明" placeholder="记录库位、清点依据及异常" v-model.trim="countForm.note"></textarea>
+  <div class="bar">
+   <button class="primary" :disabled="!Number.isInteger(countForm.counted)||countForm.counted<0||!countForm.note">提交复核</button>
+   <button type="button" @click="countForm={}">稍后重录</button>
+  </div>
+ </form>
+</template>
+<template v-else-if="countReady">
+ <p>{{admin?'全部盘点，须由另一位管理员复核':'仅本人记录'}} · 最近 100 条</p>
+ <p v-if="!countRows.length">暂无盘点记录</p>
+ <article v-for="c in countRows" :key="c.id">
+  <div class="bar"><b>#{{c.id}} · {{countName(c.resourceId)}}</b><em>{{countStates[c.status]}}</em></div>
+  <small>盘点人 #{{c.counterId}} · {{timestamp(c.createdAt)}} <template v-if="c.reviewerId"> · 复核人 #{{c.reviewerId}}</template></small>
+  <div class="stock" v-if="c.counted!=null&&c.bookTotal!=null">
+   <span>账面 {{c.bookTotal}} · 已预留 {{c.bookReserved}}</span><span>实盘 {{c.counted}}</span>
+   <b :class="{variance:c.counted!==c.bookTotal}">差异 {{c.counted>c.bookTotal?'+':''}}{{c.counted-c.bookTotal}}</b>
+  </div>
+  <p v-if="c.note">{{c.note}}</p>
+  <template v-if="c.status==='PENDING'">
+   <div class="bar" v-if="admin&&c.counterId!==tenant.userId">
+    <button class="primary" @click="decideCount(c,'APPROVE')">通过并核账</button>
+    <button @click="decideCount(c,'REJECT')">驳回盘点</button>
+   </div>
+   <small v-else>等待其他管理员复核</small>
+  </template>
+ </article>
+</template>
+</section>
+<template v-else>
 <div class="detail" v-if="pending" role="status">
 领用请求{{pending.id?' #'+pending.id:' · '+pending.body.title}} · {{labels[pending.body.action]||'提交申请'}} {{pending.body.quantity||''}}
-<template v-if="!busy">结果未确认，请用原请求重试以核实结果。<button @click="stockCommand(pending)">重试原请求</button></template>
+<template v-if="!busy">{{receipt?.status==='UNKNOWN'?'暂未查到提交记录，可能仍在处理。':'结果未确认。'}}请先查回执，切勿重复交货。
+<button class="primary" @click="lookupReceipt">只查回执</button><button @click="stockCommand(pending)">重试原请求</button></template>
 </div>
+<p role="status" v-if="receipt?.status==='COMMITTED'">已核实提交 · 单据 #{{receipt.documentId}} · {{labels[receipt.action]||'提交申请'}} · 提交时版本 {{receipt.version}} · 审计 #{{receipt.auditId}}。本次查询未重复执行。</p>
 <template v-if="tab==='documents'">
 <div class="bar">
  <b>发起申请 → 审批 → 履约</b>
  <button class="primary" @click="titleField.focus()">＋ 发起申请</button>
 </div>
-<div class="bar" role="group" aria-label="单据进度">
- <button v-for="(label,k) in queues" :key="k" :aria-pressed="queue===k" :class="{primary:queue===k}" @click="queue=k;searchDocs()">{{label}} {{result?.counts[k]??'…'}}</button>
+<div class="bar queues" role="group" aria-label="单据进度">
+ <button v-for="(label,k) in queues" :key="k" :aria-pressed="queue===k" @click="queue=k;searchDocs()">{{label}} <strong>{{result?.counts[k]??'…'}}</strong></button>
 </div>
 <form class="doc-search" @submit.prevent="searchDocs()">
  <input type="search" aria-label="搜索单据" maxlength="80" v-model="search" @input="searchDocs(300)" placeholder="标题、编号、状态或类型">
@@ -391,7 +546,7 @@ function publish(){
 </form>
 <p role="status" v-if="fetching">正在查询单据…</p>
 <p role="alert" v-else-if="pageError">{{pageError}} <button @click="fetchPage()">重试查询</button></p>
-<div class="bar" v-else-if="result" aria-label="单据分页">
+<div class="bar pagination" v-else-if="result" aria-label="单据分页">
  <button :disabled="!cursors.length" @click="fetchPage(cursors.slice(0,-1))">上一页</button>
  <span aria-live="polite">第 {{cursors.length+1}} 页 · 共 {{result.counts[queue]}} 条</span>
  <button :disabled="!result.nextBefore" @click="fetchPage([...cursors,result.nextBefore])">下一页</button>
@@ -400,12 +555,13 @@ function publish(){
 <p v-if="tab==='members'">{{admin?'全租户':'本部门'}} · 共 {{data.members?.length||0}} 人</p>
 <input v-if="tab!=='documents'" v-model.trim="q" :placeholder="tab==='members'?'筛选用户 ID 或部门':'筛选标题、编号或状态'">
 <p v-if="!rows.length&&!busy&&!error&&(tab!=='documents'||result)">{{tab==='documents'&&!search&&!result?.counts.all?'还没有单据，填写标题即可发起第一张服务工单。':tab==='documents'&&!search&&['review','work'].includes(queue)?'当前没有待处理的单据':'暂无匹配记录'}}</p>
-<article v-for="d in rows" :key="d.id||d.userId||d.eventId">
+<article v-for="d in rows" :key="d.id||d.userId||d.eventId" :class="{document:tab==='documents'}">
 <template v-if="tab==='documents'">
 <div class="bar"><small>#{{d.id}} · {{types[d.type]}}</small><b>{{d.title}}</b><em>{{state[d.status]}}</em><button @click="openDoc(d)">处理与记录</button></div>
 <div v-if="d.type==='STOCK'" class="stock">
  <b>{{data.resources?.find(r=>r.id===d.resourceId)?.name||'资源 #'+d.resourceId}}</b>
  <span>已发放 {{d.fulfilled||0}} / {{d.quantity}}</span>
+ <progress v-if="d.quantity>0" aria-label="发放进度" :value="d.fulfilled||0" :max="d.quantity"/>
  <span v-if="remaining(d)">{{['CANCELLED','REJECTED'].includes(d.status)?'已释放':'预占'}} {{remaining(d)}}</span>
 </div>
 <strong v-if="nextStep(d)" class="next-step">{{nextStep(d)}}</strong>
@@ -430,8 +586,9 @@ function publish(){
 <template v-if="tab==='resources'">#{{d.id}} · {{d.name}} · {{d.kind==='ROOM'?'空间':'库存'}} · 总量 {{d.total}} / 预留 {{d.reserved}}
 <button v-if="admin&&d.kind==='STOCK'" @click="inspect(d.id)">库存对账</button>
 <div v-if="ledger?.balance.id===d.id">
-<p>期初 {{ledger.balance.opening}} · 账面 {{ledger.balance.expected}} · 实存 {{ledger.balance.total}} · 单据冻结 {{ledger.balance.expectedReserved}}</p>
-<b>{{ledger.balance.total===ledger.balance.expected&&ledger.balance.reserved===ledger.balance.expectedReserved?'账实一致':'存在差异，请核查流水'}}</b>
+<p>期初 {{ledger.balance.opening}} · 流水推算 {{ledger.balance.expected}} · 系统结存 {{ledger.balance.total}} · 单据冻结 {{ledger.balance.expectedReserved}}</p>
+<b>{{ledger.balance.total===ledger.balance.expected&&ledger.balance.reserved===ledger.balance.expectedReserved?'系统账与流水一致，未核验货架实物':'存在差异，请核查流水'}}</b>
+<p v-for="a in ledger.adjustments" :key="a.id">调账 #{{a.id}} · 盘点 #{{a.countId}} · {{a.delta>0?'+':''}}{{a.delta}} · {{a.postedAt}}</p>
 <p v-for="e in ledger.entries">流水 #{{e.id}} · 单据 #{{e.documentId}} · 版本 {{e.version}}　{{e.delta>0?'+':''}}{{e.delta}}　{{e.postedAt}}</p>
 <button v-if="ledger.entries.length===50" @click="inspect(d.id,ledger.entries.at(-1).id)">更早流水</button>
 </div></template>
@@ -443,7 +600,7 @@ function publish(){
 <template v-if="tab==='inbox'">{{timestamp(d.createdAt)}} · #{{d.documentId}} {{d.title}} · {{labels[d.action]||d.action}}</template><template v-if="tab==='events'">事件 #{{d.id}} · 单据 #{{d.documentId}} · {{d.status}} · 尝试 {{d.attempts}} 次 <button v-if="admin&&d.status==='FAILED'" @click="save('events/'+d.id+'/retry',{})">重试</button></template>
 </article>
 </template>
-</section><section class="panel" v-if="tab==='documents'">
+</template></section><section class="panel" v-if="tab==='documents'">
 <h3>{{studio?'运行已发布版本':'发起业务'}}</h3>
 <form class="stack" @submit.prevent="submit">
 <textarea ref="titleField" required rows="3" v-model.trim="f.title" :placeholder="studio?'描述需要处理的问题':'单据标题'"/>
@@ -466,7 +623,7 @@ function publish(){
 <p v-if="current.lastFailure" role="status">第 {{current.lastFailure.attempt}} 次执行 · {{current.lastFailure.message}}（{{current.lastFailure.code}}）</p>
 <button v-if="['QUEUED','RUNNING'].includes(current.status)" @click="save('@runs/'+current.id+'/cancel',{})">停止运行</button>
 <p v-if="current.error" role="alert">{{current.error}}</p>
-<p v-if="current.model">{{current.model}} · {{current.mode}}</p><p v-for="step in current.steps">{{step.wave?'第 '+step.wave+' 批 · ':''}}{{tools[step.tool]}} · {{step.result}} · {{step.durationMs}} ms</p>
+<p v-if="current.model">{{current.model}} · {{current.mode}}</p><p class="run-step" v-for="step in current.steps"><b>{{step.wave?'第 '+step.wave+' 批 · ':''}}{{tools[step.tool]}}</b> · {{step.result}} · <small>{{step.durationMs}} ms</small></p>
 <p role="status" v-if="current.status==='NEEDS_REVIEW'">已跳过草稿生成。请核对证据，补充问题后重新运行。</p>
 <InvestigationReport v-if="current.investigation" :key="current.id" :plan="current.investigation"/>
 <template v-if="current.draft"><h4>单据草稿</h4><p v-for="(v,k) in current.draft">{{k}}　{{v}}</p></template>
@@ -496,8 +653,8 @@ fieldset{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(310px,1fr);ga
 .stack{display:grid;grid-template-columns:minmax(0,1fr)}
 input,button,select,textarea{font:inherit;max-width:100%;min-width:0;padding:8px 12px;border:1px solid #d6dfef;border-radius:8px;color:#243857;background:white;box-sizing:border-box}
 button,summary,select{cursor:pointer}
-button{color:#2859cb}
-button:hover,.primary{background:#265ee8;color:white;border-color:#265ee8}
+button{color:#087f73}
+button:hover,.primary,button[aria-pressed=true]{background:#087f73;color:white;border-color:#087f73}
 button:disabled{opacity:.55;cursor:default}
 article{border-top:1px solid #edf0f6;margin-top:16px;padding-top:16px}
 h3:first-child{margin-top:0}
@@ -513,4 +670,51 @@ em{font-style:normal;background:#ddf6ef;color:#147663;padding:3px 10px;border-ra
 .doc-search{margin-bottom:14px}.doc-search input{flex:1 1 170px}
 .panel>.bar{margin-bottom:14px}
 @media(max-width:980px){fieldset{grid-template-columns:minmax(0,1fr)}.bar form,.bar button:last-child{margin-left:0}}
+fieldset>.panel:only-child{grid-column:1/-1}
+fieldset>.panel{min-width:0}
+.team-strip{padding:14px 18px;background:white;border:1px solid #dae6e4;border-radius:14px}
+.team-strip label{font-weight:600}
+.team-strip span{font-size:14px}
+.team-strip form{min-width:0}
+.team-strip input{flex:1 1 120px;width:150px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #69c6b9;outline-offset:2px}
+.bar.page-tabs{gap:4px;border-bottom:1px solid #dae6e4;margin-bottom:20px}
+.page-tabs button{margin:0 0 -1px!important;border:0;border-bottom:3px solid transparent;border-radius:6px 6px 0 0;color:#435965;font-weight:600}
+.page-tabs button:hover,.page-tabs button[aria-pressed=true]{background:#eef9f6;color:#07695f;border-color:#087f73}
+.queues{gap:7px}
+.queues button{flex:1 1 88px;text-align:left;background:#f5f8f7;color:#435965;padding:10px;font-size:13px;border:1px solid transparent}
+.queues button:hover{border-color:#087f73}
+.queues button[aria-pressed=true]{background:#087f73;color:white}
+.queues strong{display:block;font-size:22px;line-height:1.3;font-variant-numeric:tabular-nums}
+.pagination{justify-content:space-between;font-size:13px;gap:5px}
+.pagination button:last-child{margin:0}
+.pagination button{padding:5px 9px}
+.document{padding:16px;border:1px solid #dce6e5;border-radius:12px;margin-top:12px}
+.document:hover,.document:focus-within{border-color:#8bc5bb}
+.document>.bar>b{flex:1 1 130px}
+.document>.bar button{font-size:14px;padding:6px 10px}
+.document>p{font-size:13px;margin:8px 0 0}
+.stock,.detail,.canvas{background-color:#f2f8f6}
+.stock{align-items:center;font-size:14px}
+.stock progress{accent-color:#087f73;width:76px;height:9px}
+.stages{display:flex;gap:6px}
+.stages span{flex:1;border-top:3px solid #dae6e4;padding-top:6px;font-size:13px}
+.stages [aria-current]{color:#087f73;border-color:currentColor;font-weight:bold}
+.variance{color:#a44312}
+.run-step{margin:0;padding:6px 14px;border-left:2px solid #9ccec4}
+.node{border-left-color:#087f73}
+.next-step{color:#07695f}
+.node+.node{position:relative}
+.node+.node:before{content:'';position:absolute;bottom:100%;height:17px;border-left:2px solid #84b9ae;left:50%}
+[role=alert]{background:#fff2ef;padding:12px;border-radius:8px}
+@media(max-width:600px){
+.team-strip,.document{padding:12px}
+.team-strip label,.team-strip form{width:100%}
+.team-strip select{max-width:80%}
+.queues button{flex-basis:30%;padding:8px}
+.page-tabs button{padding:8px;font-size:14px}
+.document>.bar small{width:100%}
+.document>.bar button{margin-left:auto}
+.pagination button{padding:5px}
+}
 </style>
